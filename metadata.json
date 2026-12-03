@@ -1,0 +1,6 @@
+{
+  "name": "Communication System Simulator",
+  "description": "Interactive visual simulator for undergraduate Communication Systems (ECEG-3174) covering signals, spectra, and analog modulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
