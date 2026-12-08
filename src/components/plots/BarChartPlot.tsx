@@ -36,13 +36,20 @@ export function BarChartPlot({
   height = 270,
   testId,
 }: BarChartPlotProps) {
-  const maxVal = useMemo(() => {
-    let m = 1;
+  const { minVal, maxVal } = useMemo(() => {
+    let minV = 0;
+    let maxV = 1;
     for (const b of bars) {
-      if (b.value > m) m = b.value;
-      if (b.theoryValue !== undefined && b.theoryValue > m) m = b.theoryValue;
+      if (b.value < minV) minV = b.value;
+      if (b.value > maxV) maxV = b.value;
+      if (b.theoryValue !== undefined) {
+        if (b.theoryValue < minV) minV = b.theoryValue;
+        if (b.theoryValue > maxV) maxV = b.theoryValue;
+      }
     }
-    return Math.ceil(m * 1.2 * 10) / 10;
+    const niceMax = Math.ceil(maxV * 1.2 * 10) / 10;
+    const niceMin = minV < 0 ? Math.floor(minV * 1.2 * 10) / 10 : 0;
+    return { minVal: niceMin, maxVal: niceMax };
   }, [bars]);
 
   return (
@@ -59,7 +66,7 @@ export function BarChartPlot({
       defaultViewport={{
         xMin: -0.5,
         xMax: Math.max(1, bars.length - 0.5),
-        yMin: 0,
+        yMin: minVal,
         yMax: maxVal,
       }}
       renderCanvas={({ ctx2d, width, height: h, margin, viewport, markers, hover, theme, showLegend: leg }) => {

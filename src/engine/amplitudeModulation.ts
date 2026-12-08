@@ -43,6 +43,9 @@ export function buildSourceSamples(options: {
   messageAmpV: number;
   dutyCycle?: number;
   customAudioSamples?: Float32Array | null;
+  customAudioSampleRateHz?: number;
+  audioBandwidthHz?: number;
+  cosineSinusoid?: boolean;
   includeVideoPedestal?: boolean;
 }): { samples: Float32Array; bandwidthHz: number } {
   const {
@@ -53,6 +56,9 @@ export function buildSourceSamples(options: {
     messageAmpV,
     dutyCycle = 0.35,
     customAudioSamples = null,
+    customAudioSampleRateHz,
+    audioBandwidthHz,
+    cosineSinusoid = false,
     includeVideoPedestal = false,
   } = options;
 
@@ -60,26 +66,66 @@ export function buildSourceSamples(options: {
   const dt = 1 / sampleRateHz;
 
   if (sourceKind === 'audio-file' && customAudioSamples && customAudioSamples.length > 0) {
-    // Resample / slice uploaded audio cleanly into window
+    // Respect uploaded audio sample rate, extract an active real-time window, resample cleanly,
+    // remove DC, bandlimit to target W to prevent aliasing, and normalize peak to messageAmpV.
+    const srcFs = Math.max(2000, customAudioSampleRateHz ?? 44100);
     const srcLen = customAudioSamples.length;
+    const windowSec = sampleCount / sampleRateHz;
+    const srcWindowLen = Math.min(srcLen, Math.max(32, Math.round(windowSec * srcFs)));
+
+    // Find the most active slice so leading silence does not produce a flat waveform
+    let bestStart = 0;
+    if (srcLen > srcWindowLen) {
+      let bestEnergy = -1;
+      const hop = Math.max(1, Math.floor(srcWindowLen / 3));
+      for (let start = 0; start + srcWindowLen <= srcLen; start += hop) {
+        let energy = 0;
+        const step = Math.max(1, Math.floor(srcWindowLen / 128));
+        for (let k = 0; k < srcWindowLen; k += step) {
+          const v = customAudioSamples[start + k];
+          energy += v * v;
+        }
+        if (energy > bestEnergy) {
+          bestEnergy = energy;
+          bestStart = start;
+        }
+      }
+    }
+
+    // Resample slice via linear interpolation at true sample-rate ratio
+    let mean = 0;
+    for (let i = 0; i < sampleCount; i++) {
+      const pos = bestStart + (i * srcFs) / sampleRateHz;
+      const idx0 = Math.min(srcLen - 1, Math.floor(pos));
+      const idx1 = Math.min(srcLen - 1, idx0 + 1);
+      const frac = Math.max(0, Math.min(1, pos - idx0));
+      const val = customAudioSamples[idx0] * (1 - frac) + customAudioSamples[idx1] * frac;
+      out[i] = val;
+      mean += val;
+    }
+    mean /= Math.max(1, sampleCount);
+    for (let i = 0; i < sampleCount; i++) out[i] -= mean;
+
+    const targetW = Math.min(
+      Math.max(150, audioBandwidthHz ?? 1000),
+      sampleRateHz * 0.4,
+    );
+    const filtered = applyFrequencyDomainFilter(out, sampleRateHz, (f) => {
+      const af = Math.abs(f);
+      if (af < 15) return { re: 0, im: 0 };
+      const lp = 1 / Math.sqrt(1 + Math.pow(af / targetW, 8));
+      return { re: lp, im: 0 };
+    });
+
     let peak = 1e-6;
-    for (let i = 0; i < srcLen; i++) {
-      const a = Math.abs(customAudioSamples[i]);
+    for (let i = 0; i < sampleCount; i++) {
+      const a = Math.abs(filtered[i]);
       if (a > peak) peak = a;
     }
-    const stride = Math.max(1, Math.floor(srcLen / sampleCount));
     for (let i = 0; i < sampleCount; i++) {
-      const idx = Math.min(srcLen - 1, Math.floor((i * srcLen) / sampleCount));
-      // Average local samples lightly if downsampling
-      let acc = 0;
-      let cnt = 0;
-      for (let k = 0; k < Math.min(stride, 4) && idx + k < srcLen; k++) {
-        acc += customAudioSamples[idx + k];
-        cnt++;
-      }
-      out[i] = ((acc / Math.max(1, cnt)) / peak) * messageAmpV;
+      out[i] = (filtered[i] / peak) * messageAmpV;
     }
-    return { samples: out, bandwidthHz: Math.min(1800, Math.max(300, messageFreqHz * 2.5)) };
+    return { samples: out, bandwidthHz: targetW };
   }
 
   if (includeVideoPedestal) {
@@ -116,6 +162,14 @@ export function buildSourceSamples(options: {
     return { samples: out, bandwidthHz: messageFreqHz * 2.2 };
   }
 
+  if (sourceKind === 'sinusoid' && cosineSinusoid) {
+    const omega = 2 * Math.PI * messageFreqHz;
+    for (let i = 0; i < sampleCount; i++) {
+      out[i] = messageAmpV * Math.cos(omega * (i * dt));
+    }
+    return { samples: out, bandwidthHz: messageFreqHz };
+  }
+
   const waveform: SignalWaveform =
     sourceKind === 'audio-file' ? 'sum-of-tones' : sourceKind;
   synthesizeSource(
@@ -136,7 +190,15 @@ export function buildSourceSamples(options: {
     0,
   );
 
-  const bwMult = waveform === 'triangle' || waveform === 'pulse' ? 3.5 : waveform === 'sum-of-tones' ? 2 : 1;
+  // Triangle harmonics decay as 1/n^2 (~98.7% energy inside 3*fm); pulse decays as 1/n (needs ~5*fm)
+  const bwMult =
+    waveform === 'pulse'
+      ? 5
+      : waveform === 'triangle'
+      ? 3
+      : waveform === 'sum-of-tones'
+      ? 2
+      : 1;
   return { samples: out, bandwidthHz: messageFreqHz * bwMult };
 }
 
@@ -305,29 +367,79 @@ export interface ConventionalAmResult {
   nlTransferVo: number[];
   trapezoidX: Float32Array;
   trapezoidY: Float32Array;
+  effectiveCarrierAmp: number;
   effectiveKa: number;
   effectiveMu: number;
   measuredMu: number;
+  trapezoidEnvelopeMu: number;
   hasSpectralOverlap: boolean;
   messageBwHz: number;
+  measuredMsgBw99Hz: number;
   bpfCenterHz: number;
   bpfBandwidthHz: number;
+  loadResistanceOhm: number;
   totalTxPowerW: number;
   formulaTxPowerW: number;
   carrierPowerW: number;
   sidebandPowerW: number;
+  usbPowerW: number;
+  lsbPowerW: number;
   efficiencyPct: number;
   formulaEfficiencyPct: number;
   transmissionBwHz: number;
   channelSnrDb: number;
+  formulaChannelSnrDb: number;
+  preCnrDb: number;
   outputSnrDb: number;
+  formulaOutputSnrDb: number;
+  outputSinadDb: number;
+  detectorGainRatio: number;
+  rcPeriodMinMs: number;
   rcMinMs: number;
   rcMaxMs: number;
   rcRecommendedMs: number;
   rcStatus: 'too-fast' | 'optimal' | 'diagonal-clipping';
+  detectorDiagnostic: 'optimal' | 'too-fast' | 'diagonal-clipping' | 'over-modulated';
   rcCurveMu: number[];
   rcCurveMaxMs: number[];
   rcCurveLowerMs: number[];
+  isCubicActive: boolean;
+  cubicCarrierShiftV: number;
+  cubicImd2fmAmpV: number;
+  cubicThirdHarmonicAmpV: number;
+  switchingDutyCycle: number;
+  switchingFourierCoeffs: { a0: number; a1: number; a2: number; a3: number; a5: number };
+}
+
+function applyCausalBiquadLowpass(
+  input: Float32Array,
+  sampleRateHz: number,
+  cutoffHz: number,
+): Float32Array {
+  const n = input.length;
+  const out = new Float32Array(n);
+  const fc = Math.max(20, Math.min(cutoffHz, sampleRateHz * 0.42));
+  const k = Math.tan((Math.PI * fc) / sampleRateHz);
+  const norm = 1 / (1 + Math.SQRT2 * k + k * k);
+  const b0 = k * k * norm;
+  const b1 = 2 * b0;
+  const b2 = b0;
+  const a1 = 2 * (k * k - 1) * norm;
+  const a2 = (1 - Math.SQRT2 * k + k * k) * norm;
+  let x1 = input[0];
+  let x2 = input[0];
+  let y1 = input[0];
+  let y2 = input[0];
+  for (let i = 0; i < n; i++) {
+    const x0 = input[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    out[i] = y0;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+  }
+  return out;
 }
 
 export function evaluateConventionalAmChain(options: {
@@ -346,8 +458,11 @@ export function evaluateConventionalAmChain(options: {
   a3Coeff?: number;
   diodeThresholdV?: number;
   bpfWidthScale?: number;
+  loadResistanceOhm?: number;
   seed?: number;
   customAudioSamples?: Float32Array | null;
+  customAudioSampleRateHz?: number;
+  audioBandwidthHz?: number;
 }): ConventionalAmResult {
   const {
     sourceKind,
@@ -365,16 +480,28 @@ export function evaluateConventionalAmChain(options: {
     a3Coeff = 0.0,
     diodeThresholdV = 0.0,
     bpfWidthScale = 1.3,
+    loadResistanceOhm = 1.0,
     seed = 101,
     customAudioSamples = null,
+    customAudioSampleRateHz,
+    audioBandwidthHz = 900,
   } = options;
 
   const isNonlinear = modulatorMethod !== 'direct';
+  const isCubicActive = modulatorMethod === 'square-law' && Math.abs(a3Coeff) >= 1e-6;
   const n = isNonlinear ? 4096 : 2048;
-  // Oversample nonlinear generators so 2*fc and 3*fc stay alias-free over the same 62.5 ms window
+  // Oversample nonlinear generators so 2*fc, 3*fc, and up to 5*fc (switching) stay alias-free
+  const highestHarmonicHz =
+    modulatorMethod === 'switching'
+      ? carrierHz * 5.2
+      : isCubicActive
+      ? carrierHz * 3.4
+      : isNonlinear
+      ? carrierHz * 2.4
+      : carrierHz + messageFreqHz * 4;
   const sampleRateHz = isNonlinear
-    ? planSampleRateHz(Math.max(carrierHz * 3.2, carrierHz + messageFreqHz * 4), 4, 65536)
-    : planSampleRateHz(carrierHz + messageFreqHz * 4, 6, 32768);
+    ? planSampleRateHz(Math.max(highestHarmonicHz, carrierHz + messageFreqHz * 4), 2.5, 65536)
+    : planSampleRateHz(highestHarmonicHz, 6, 32768);
   const dt = 1 / sampleRateHz;
   const timeAxisSec = new Float32Array(n);
   for (let i = 0; i < n; i++) timeAxisSec[i] = i * dt;
@@ -386,13 +513,36 @@ export function evaluateConventionalAmChain(options: {
     messageFreqHz,
     messageAmpV,
     customAudioSamples,
+    customAudioSampleRateHz,
+    audioBandwidthHz,
+    cosineSinusoid: true,
   });
+
+  // Measure actual 99% cumulative power bandwidth of the baseband signal
+  const msgSpecInit = computeStageSpectrum(rawMsg, sampleRateHz);
+  let totalMsgSpecPow = 0;
+  for (let k = 1; k < msgSpecInit.magV.length; k++) {
+    totalMsgSpecPow += msgSpecInit.magV[k] * msgSpecInit.magV[k];
+  }
+  let measuredMsgBw99Hz = msgBwHz;
+  if (totalMsgSpecPow > 1e-12) {
+    let cum = 0;
+    const target = totalMsgSpecPow * 0.99;
+    for (let k = 1; k < msgSpecInit.magV.length; k++) {
+      cum += msgSpecInit.magV[k] * msgSpecInit.magV[k];
+      if (cum >= target) {
+        measuredMsgBw99Hz = Math.max(messageFreqHz, msgSpecInit.freqHz[k]);
+        break;
+      }
+    }
+  }
 
   let peakMsg = 1e-6;
   for (let i = 0; i < n; i++) {
     const a = Math.abs(rawMsg[i]);
     if (a > peakMsg) peakMsg = a;
   }
+  const rawMsgPow = computeSamplePowerW(rawMsg);
   const normMsg = new Float32Array(n);
   for (let i = 0; i < n; i++) normMsg[i] = rawMsg[i] / peakMsg;
 
@@ -402,12 +552,36 @@ export function evaluateConventionalAmChain(options: {
   const nonlinearRawSamples = new Float32Array(n);
   const switchingPulseSamples = new Float32Array(n);
 
-  let effectiveKa = modulationIndex / Math.max(1e-4, messageAmpV);
+  let effectiveKa = modulationIndex / Math.max(1e-4, peakMsg);
   let effectiveMu = modulationIndex;
+  let effectiveCarrierAmp = carrierAmpV;
+  let cubicCarrierShiftV = 0;
+  let cubicImd2fmAmpV = 0;
+  let cubicThirdHarmonicAmpV = 0;
+  let switchingDutyCycle = 0.5;
+  let switchingFourierCoeffs = {
+    a0: 0.5,
+    a1: 2 / Math.PI,
+    a2: 0,
+    a3: -2 / (3 * Math.PI),
+    a5: 2 / (5 * Math.PI),
+  };
 
   if (modulatorMethod === 'square-law') {
-    // Slide 34: v_o = a1 v_i + a2 v_i^2 (+ optional a3 v_i^3), k_a = 2 a2 / a1
-    effectiveKa = (2 * a2Coeff) / Math.max(0.05, a1Coeff);
+    // vo = a1 vi + a2 vi^2 (+ optional cubic a3 vi^3)
+    const idealCarrierAmp = a1Coeff * carrierAmpV;
+    if (isCubicActive) {
+      const acSq = carrierAmpV * carrierAmpV;
+      const gainFactor = a1Coeff + 0.75 * a3Coeff * acSq + 1.5 * a3Coeff * rawMsgPow;
+      effectiveCarrierAmp = Math.max(0.05, Math.abs(gainFactor) * carrierAmpV);
+      cubicCarrierShiftV = effectiveCarrierAmp - idealCarrierAmp;
+      cubicImd2fmAmpV = 0.75 * Math.abs(a3Coeff) * carrierAmpV * peakMsg * peakMsg;
+      cubicThirdHarmonicAmpV = 0.25 * Math.abs(a3Coeff) * carrierAmpV * acSq;
+      effectiveKa = (2 * a2Coeff * carrierAmpV) / Math.max(0.05, effectiveCarrierAmp);
+    } else {
+      effectiveCarrierAmp = Math.max(0.05, idealCarrierAmp);
+      effectiveKa = (2 * a2Coeff) / Math.max(0.05, a1Coeff);
+    }
     effectiveMu = effectiveKa * peakMsg;
     for (let i = 0; i < n; i++) {
       const c = carrierAmpV * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
@@ -418,23 +592,42 @@ export function evaluateConventionalAmChain(options: {
       switchingPulseSamples[i] = c >= 0 ? 1 : 0;
     }
   } else if (modulatorMethod === 'switching') {
-    // Slide 35: Diode switch conducts when v1(t) = Ac cos + m(t) >= V_gamma
-    effectiveKa = 4 / (Math.PI * Math.max(0.2, carrierAmpV));
+    // Exact half-wave diode switching: v2(t) = max(0, v1(t) - Vgamma)
+    // Conduction angle theta_c = arccos(Vgamma / Ac), duty D = theta_c / pi
+    const ratio = Math.max(-0.99, Math.min(0.99, diodeThresholdV / Math.max(0.05, carrierAmpV)));
+    const thetaC = Math.acos(ratio);
+    switchingDutyCycle = thetaC / Math.PI;
+    const harmonicCoeff = (k: number) =>
+      (2 / (k * Math.PI)) * Math.sin(k * Math.PI * switchingDutyCycle);
+    switchingFourierCoeffs = {
+      a0: switchingDutyCycle,
+      a1: harmonicCoeff(1),
+      a2: harmonicCoeff(2),
+      a3: harmonicCoeff(3),
+      a5: harmonicCoeff(5),
+    };
+    effectiveCarrierAmp = Math.max(
+      0.02,
+      (carrierAmpV * thetaC - diodeThresholdV * Math.sin(thetaC)) / Math.PI,
+    );
+    effectiveKa = switchingFourierCoeffs.a1 / Math.max(0.02, effectiveCarrierAmp);
     effectiveMu = effectiveKa * peakMsg;
     for (let i = 0; i < n; i++) {
       const c = carrierAmpV * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
       const v1 = c + rawMsg[i];
       carrierSamples[i] = c;
       summerSamples[i] = v1;
-      switchingPulseSamples[i] = c >= 0 ? 1 : 0;
+      switchingPulseSamples[i] = v1 >= diodeThresholdV ? 1 : 0;
       nonlinearRawSamples[i] = v1 >= diodeThresholdV ? v1 - diodeThresholdV : 0;
     }
   } else {
+    effectiveCarrierAmp = carrierAmpV;
     for (let i = 0; i < n; i++) {
       const c = carrierAmpV * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
       carrierSamples[i] = c;
       summerSamples[i] = c + rawMsg[i];
-      nonlinearRawSamples[i] = carrierAmpV * (1 + modulationIndex * normMsg[i]) * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
+      nonlinearRawSamples[i] =
+        carrierAmpV * (1 + modulationIndex * normMsg[i]) * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
       switchingPulseSamples[i] = c >= 0 ? 1 : 0;
     }
   }
@@ -455,10 +648,12 @@ export function evaluateConventionalAmChain(options: {
     }
   }
 
-  // Bandpass filter centered at fc with width 2W * bpfWidthScale
-  const bpfHalfBw = Math.max(messageFreqHz * 1.4, msgBwHz * bpfWidthScale);
+  // Bandpass filter centered at fc: theoretical AM transmission BW is 2W,
+  // implemented 4th-order Butterworth BPF uses passband width 2W * bpfWidthScale to avoid corner droop.
+  const bpfHalfBw = Math.max(msgBwHz * 1.05, msgBwHz * bpfWidthScale);
   const bpfBandwidthHz = 2 * bpfHalfBw;
-  const hasSpectralOverlap = carrierHz <= 3 * msgBwHz;
+  const overlapMultiplier = isCubicActive ? 5 : 3;
+  const hasSpectralOverlap = carrierHz <= overlapMultiplier * msgBwHz;
 
   const modulatedSamples = new Float32Array(n);
   const envelopeUpper = new Float32Array(n);
@@ -477,7 +672,7 @@ export function evaluateConventionalAmChain(options: {
       return { re: 1 / Math.sqrt(1 + Math.pow(d, 8)), im: 0 };
     });
     modulatedSamples.set(bpfOut);
-    // Analytic envelope via Hilbert transform so envelope matches actual BPF output (including distortion if fc <= 3W!)
+    // Analytic magnitude envelope via Hilbert transform (shows |env| folding when mu > 1)
     const hBuf = new Float32Array(n);
     const wRe = new Float32Array(n);
     const wIm = new Float32Array(n);
@@ -491,13 +686,16 @@ export function evaluateConventionalAmChain(options: {
 
   const nonlinearSpec = computeStageSpectrum(nonlinearRawSamples, sampleRateHz);
 
-  // Measure actual carrier amplitude emerging from BPF (a1*Ac for square-law, Ac/2 for switching)
-  const effectiveCarrierAmp =
-    modulatorMethod === 'square-law'
-      ? a1Coeff * carrierAmpV
-      : modulatorMethod === 'switching'
-      ? carrierAmpV * 0.5
-      : carrierAmpV;
+  // Coherent signed envelope (via synchronous 2*cos(wc*t) + LPF) to measure true mu even for mu > 1
+  const syncMixed = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    syncMixed[i] = modulatedSamples[i] * 2 * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
+  }
+  const signedEnvSamples = applyFrequencyDomainFilter(syncMixed, sampleRateHz, (f) => {
+    const af = Math.abs(f);
+    const lpCutoff = Math.min(carrierHz * 0.6, Math.max(msgBwHz * 2.2, messageFreqHz * 2.5));
+    return { re: 1 / Math.sqrt(1 + Math.pow(af / lpCutoff, 8)), im: 0 };
+  });
 
   // Channel (attenuation + Gaussian noise)
   const attenLinear = Math.pow(10, -attenuationDb / 20);
@@ -511,92 +709,158 @@ export function evaluateConventionalAmChain(options: {
     channelSamples[i] = sig + noiseVec[i];
   }
 
-  const passHalfBw = Math.max(messageFreqHz * 1.8, msgBwHz * 1.35);
+  // Receiver front-end RF/IF BPF matched to 2W transmission band (with minimal edge droop)
+  const rxPassHalfBw = Math.max(msgBwHz * 1.22, messageFreqHz * 1.25);
   const bpFilter = (f: number) => {
-    const d = Math.abs(Math.abs(f) - carrierHz) / passHalfBw;
+    const d = Math.abs(Math.abs(f) - carrierHz) / rxPassHalfBw;
     const mag = 1 / Math.sqrt(1 + Math.pow(d, 8));
     return { re: mag, im: 0 };
   };
   const rxRfSamples = applyFrequencyDomainFilter(channelSamples, sampleRateHz, bpFilter);
+  const rxRfSigOnly = applyFrequencyDomainFilter(channelSignalOnly, sampleRateHz, bpFilter);
   const rxRfNoiseOnly = applyFrequencyDomainFilter(noiseVec, sampleRateHz, bpFilter);
 
-  // Envelope Detector Stage 1: Half-wave Diode Rectifier (forward-biased ON, reverse-biased OFF)
-  const rectifiedSamples = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    rectifiedSamples[i] = rxRfSamples[i] > 0 ? rxRfSamples[i] : 0;
-  }
-
-  // Envelope Detector Stage 2: RC Smoothing Capacitor
+  // Helper running the exact 3-stage passive Envelope Detector on any RF input
   const rcSec = Math.max(1e-5, rcTimeMs * 1e-3);
   const decay = Math.exp(-dt / rcSec);
-  const rcOutSamples = new Float32Array(n);
-  let vc = effectiveCarrierAmp * attenLinear;
-  for (let i = 0; i < n; i++) {
-    const vin = rectifiedSamples[i];
-    vc = vin >= vc ? vin : vc * decay;
-    rcOutSamples[i] = vc;
-  }
-
-  // Envelope Detector Stage 3: DC-Blocking Capacitor + Post-Smoothing
-  const dcBlockCutoff = Math.max(25, messageFreqHz * 0.2);
-  const steadyStart = Math.min(n - 1, Math.floor(n * 0.15));
-  let meanRc = 0;
-  for (let i = steadyStart; i < n; i++) meanRc += rcOutSamples[i];
-  meanRc /= Math.max(1, n - steadyStart);
-
-  const acOnly = new Float32Array(n);
+  const steadyStart = Math.min(n - 1, Math.floor(n * 0.2));
+  const steadyEnd = Math.max(steadyStart + 16, Math.floor(n * 0.85));
   const gainRestore =
-    1 / Math.max(1e-4, effectiveCarrierAmp * attenLinear * Math.max(0.05, effectiveMu));
-  for (let i = 0; i < n; i++) {
-    acOnly[i] = (rcOutSamples[i] - meanRc) * gainRestore * messageAmpV;
-  }
+    peakMsg / Math.max(1e-4, effectiveCarrierAmp * attenLinear * Math.max(0.05, effectiveMu));
+  const postRcLpHz = Math.max(msgBwHz * 2.0, carrierHz * 0.45);
 
-  const recoveredSamples = applyFrequencyDomainFilter(acOnly, sampleRateHz, (f) => {
-    const af = Math.abs(f);
-    if (af < dcBlockCutoff * 0.2) return { re: 0, im: 0 };
-    const lp = 1 / Math.sqrt(1 + Math.pow(af / (carrierHz * 0.65), 6));
-    return { re: lp, im: 0 };
-  });
+  const runEnvelopeDetector = (rfIn: Float32Array) => {
+    const rect = new Float32Array(n);
+    for (let i = 0; i < n; i++) rect[i] = rfIn[i] > 0 ? rfIn[i] : 0;
 
-  // Measure trapezoid height & modulation index
-  let hMax = 0;
-  let hMin = Infinity;
-  for (let i = steadyStart; i < n; i++) {
-    const a = Math.abs(envelopeUpper[i]);
-    if (a > hMax) hMax = a;
-    if (a < hMin) hMin = a;
+    const rcOut = new Float32Array(n);
+    let vc = rect[0];
+    for (let i = 0; i < n; i++) {
+      const vin = rect[i];
+      vc = vin >= vc ? vin : vc * decay;
+      rcOut[i] = vc;
+    }
+
+    let meanRc = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) meanRc += rcOut[i];
+    meanRc /= Math.max(1, steadyEnd - steadyStart);
+
+    const acOnly = new Float32Array(n);
+    for (let i = 0; i < n; i++) acOnly[i] = (rcOut[i] - meanRc) * gainRestore;
+
+    // 4th-order causal Butterworth audio/smoothing filter (avoids circular FFT wraparound & rejects fc ripple)
+    const lp1 = applyCausalBiquadLowpass(acOnly, sampleRateHz, postRcLpHz);
+    const recovered = applyCausalBiquadLowpass(lp1, sampleRateHz, postRcLpHz);
+    return { rect, rcOut, recovered };
+  };
+
+  const { rect: rectifiedSamples, rcOut: rcOutSamples, recovered: recoveredSamples } =
+    runEnvelopeDetector(rxRfSamples);
+  const { recovered: cleanRecoveredSamples } =
+    noiseRmsV > 1e-6 ? runEnvelopeDetector(rxRfSigOnly) : { recovered: recoveredSamples };
+
+  // Measure trapezoid height (|env|) and signed algebraic mu inside interior steady window
+  let hAbsMax = 0;
+  let hAbsMin = Infinity;
+  let hSignedMax = -Infinity;
+  let hSignedMin = Infinity;
+  for (let i = steadyStart; i < steadyEnd; i++) {
+    const aAbs = Math.abs(envelopeUpper[i]);
+    if (aAbs > hAbsMax) hAbsMax = aAbs;
+    if (aAbs < hAbsMin) hAbsMin = aAbs;
+    const aSigned = signedEnvSamples[i];
+    if (aSigned > hSignedMax) hSignedMax = aSigned;
+    if (aSigned < hSignedMin) hSignedMin = aSigned;
   }
+  const trapezoidEnvelopeMu =
+    hAbsMax + hAbsMin > 1e-6 ? (hAbsMax - hAbsMin) / (hAbsMax + hAbsMin) : effectiveMu;
   const measuredMu =
-    hMax + hMin > 1e-6 ? (hMax - hMin) / (hMax + hMin) : effectiveMu;
+    hSignedMax + hSignedMin > 1e-4
+      ? (hSignedMax - hSignedMin) / (hSignedMax + hSignedMin)
+      : trapezoidEnvelopeMu;
 
-  // Power breakdown
+  // Power breakdown with explicit load resistance R (Ohm)
+  const rOhm = Math.max(0.1, loadResistanceOhm);
   const normMsgPow = computeSamplePowerW(normMsg);
-  const carrierPowerW = (effectiveCarrierAmp * effectiveCarrierAmp) / 2;
+  const carrierPowerW = (effectiveCarrierAmp * effectiveCarrierAmp) / (2 * rOhm);
   const sidebandPowerW = carrierPowerW * effectiveMu * effectiveMu * normMsgPow;
-  const formulaTxPowerW = carrierPowerW * (1 + effectiveMu * effectiveMu * normMsgPow);
-  const totalTxPowerW = computeSamplePowerW(modulatedSamples);
+  const usbPowerW = sidebandPowerW / 2;
+  const lsbPowerW = sidebandPowerW / 2;
+  const formulaTxPowerW = carrierPowerW + sidebandPowerW;
+  const totalTxPowerW = computeSamplePowerW(modulatedSamples) / rOhm;
   const efficiencyPct = totalTxPowerW > 0 ? (sidebandPowerW / totalTxPowerW) * 100 : 0;
   const formulaEfficiencyPct =
     sourceKind === 'sinusoid'
       ? ((effectiveMu * effectiveMu) / (2 + effectiveMu * effectiveMu)) * 100
       : (sidebandPowerW / Math.max(1e-9, formulaTxPowerW)) * 100;
 
-  // Channel & output SNR
-  const sigPassW = computeSamplePowerW(channelSignalOnly);
+  // Pre-detection SNR (in Rx BPF ≈ 2W) vs true measured Post-detection SNR (in baseband W) and SINAD
+  const sigPassW = computeSamplePowerW(rxRfSigOnly);
   const noisePassW = Math.max(1e-12, computeSamplePowerW(rxRfNoiseOnly));
   const channelSnrDb = 10 * Math.log10(Math.max(1e-9, sigPassW / noisePassW));
-  const postNoiseScale =
+  const rxCarrierPowerW = (effectiveCarrierAmp * attenLinear) ** 2 / 2;
+  const preCnrDb = 10 * Math.log10(Math.max(1e-9, rxCarrierPowerW / noisePassW));
+  const theoreticalNoisePassW = Math.max(
+    1e-12,
+    noiseRmsV * noiseRmsV * ((2 * rxPassHalfBw) / (sampleRateHz / 2)),
+  );
+  const formulaChannelSnrDb =
+    10 *
+    Math.log10(
+      Math.max(1e-9, (formulaTxPowerW * rOhm * attenLinear * attenLinear) / theoreticalNoisePassW),
+    );
+
+  const fom =
+    (effectiveMu * effectiveMu * normMsgPow) /
+    Math.max(1e-4, 1 + effectiveMu * effectiveMu * normMsgPow);
+  const formulaOutputSnrDb =
     noiseRmsV > 1e-6
-      ? (effectiveMu * effectiveMu * normMsgPow) /
-        Math.max(1e-4, 1 + effectiveMu * effectiveMu * normMsgPow)
-      : 1;
-  const outputSnrDb =
-    noiseRmsV > 1e-6
-      ? 10 * Math.log10(Math.max(1e-9, (sigPassW / noisePassW) * 2 * postNoiseScale))
+      ? 10 * Math.log10(Math.max(1e-9, (sigPassW / noisePassW) * 2 * fom))
       : 100;
 
-  // Slide 38 Design Rule: 1/fc << RC <= sqrt(1 - mu^2) / (mu * 2 pi fm)
-  const rcMinMs = (1 / Math.max(100, carrierHz)) * 1000 * 2.2;
+  // Baseband W-limited noise SNR (clean detector output vs noisy detector output)
+  const audioBandW = Math.max(msgBwHz * 1.22, messageFreqHz * 1.25);
+  const cleanW = applyCausalBiquadLowpass(cleanRecoveredSamples, sampleRateHz, audioBandW);
+  const noisyW = applyCausalBiquadLowpass(recoveredSamples, sampleRateHz, audioBandW);
+  let cleanSigW = 0;
+  let noiseOutW = 0;
+  for (let i = steadyStart; i < steadyEnd; i++) {
+    cleanSigW += cleanW[i] * cleanW[i];
+    const dn = noisyW[i] - cleanW[i];
+    noiseOutW += dn * dn;
+  }
+  const outputSnrDb =
+    noiseRmsV > 1e-6
+      ? 10 * Math.log10(Math.max(1e-9, cleanSigW / Math.max(1e-12, noiseOutW)))
+      : 100;
+
+  // Waveform fidelity / correlation SINAD + unscaled detector gain ratio (so gain sag or distortion is visible)
+  const maxLag = Math.min(256, Math.floor(sampleRateHz * 0.0025));
+  let bestRho = -1;
+  let detectorGainRatio = 1;
+  for (let lag = 0; lag <= maxLag; lag++) {
+    let dot = 0;
+    let mm = 0;
+    let rr = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) {
+      const m = rawMsg[Math.max(0, i - lag)];
+      const rec = recoveredSamples[i];
+      dot += m * rec;
+      mm += m * m;
+      rr += rec * rec;
+    }
+    const rho = mm > 1e-12 && rr > 1e-12 ? dot / Math.sqrt(mm * rr) : 0;
+    if (rho > bestRho) {
+      bestRho = rho;
+      detectorGainRatio = mm > 1e-12 ? dot / mm : 1;
+    }
+  }
+  const outputSinadDb =
+    10 * Math.log10((bestRho * bestRho) / Math.max(1e-12, 1 - bestRho * bestRho));
+
+  // Slide 38 Design Rule: 1/fc << RC <= sqrt(1 - mu^2) / (mu * 2 pi fm) (derived for sinusoidal AM)
+  const rcPeriodMinMs = (1 / Math.max(100, carrierHz)) * 1000;
+  const rcMinMs = rcPeriodMinMs * 2.2;
   const clampedMuForSlope = Math.min(0.98, Math.max(0.12, effectiveMu));
   const rcMaxMs =
     (Math.sqrt(Math.max(0.02, 1 - clampedMuForSlope * clampedMuForSlope)) /
@@ -605,6 +869,8 @@ export function evaluateConventionalAmChain(options: {
   const rcRecommendedMs = Math.sqrt(rcMinMs * rcMaxMs);
   const rcStatus: ConventionalAmResult['rcStatus'] =
     rcTimeMs < rcMinMs ? 'too-fast' : rcTimeMs > rcMaxMs ? 'diagonal-clipping' : 'optimal';
+  const detectorDiagnostic: ConventionalAmResult['detectorDiagnostic'] =
+    effectiveMu > 1.0 ? 'over-modulated' : rcStatus;
 
   const rcCurveMu: number[] = [];
   const rcCurveMaxMs: number[] = [];
@@ -622,7 +888,7 @@ export function evaluateConventionalAmChain(options: {
     makeStage(
       'am-msg',
       'Message m(t)',
-      `Baseband (W ≈ ${msgBwHz.toFixed(0)} Hz)`,
+      `Baseband (W = ${msgBwHz.toFixed(0)} Hz)`,
       'message',
       timeAxisSec,
       rawMsg,
@@ -631,9 +897,9 @@ export function evaluateConventionalAmChain(options: {
       undefined,
       {
         explanation:
-          'Original baseband information signal before modulation. Its peak amplitude Am and highest frequency W set the modulation index and required 2W RF bandwidth.',
+          'Original baseband information signal before modulation. Its peak amplitude Am and bandwidth W set the modulation index and required 2W RF bandwidth.',
         formulaTex: 'm(t),\\quad B_{\\text{base}} = W',
-        keyInsight: `Peak |m(t)| = ${peakMsg.toFixed(2)} V, baseband width W ≈ ${msgBwHz.toFixed(0)} Hz.`,
+        keyInsight: `Peak |m(t)| = ${peakMsg.toFixed(2)} V, baseband bandwidth W = ${msgBwHz.toFixed(0)} Hz (99% power ≈ ${measuredMsgBw99Hz.toFixed(0)} Hz).`,
       },
     ),
   ];
@@ -659,8 +925,10 @@ export function evaluateConventionalAmChain(options: {
       ),
       makeStage(
         'am-nl',
-        'Square-Law Device',
-        `a1=${a1Coeff.toFixed(1)}, a2=${a2Coeff.toFixed(2)}`,
+        isCubicActive ? 'Cubic Nonlinear Device' : 'Square-Law Device',
+        isCubicActive
+          ? `a1=${a1Coeff.toFixed(1)}, a2=${a2Coeff.toFixed(2)}, a3=${a3Coeff.toFixed(2)}`
+          : `a1=${a1Coeff.toFixed(1)}, a2=${a2Coeff.toFixed(2)} (a3=0)`,
         'carrier',
         timeAxisSec,
         nonlinearRawSamples,
@@ -668,10 +936,15 @@ export function evaluateConventionalAmChain(options: {
         undefined,
         undefined,
         {
-          explanation:
-            'Passes vi(t) through a quadratic transfer v_o = a1·vi + a2·vi². Squaring creates the wanted 2·a2·Ac·m(t)cos(ωct) product plus unwanted baseband a2·m²(t) (0..2W) and a 2fc harmonic.',
-          formulaTex: 'v_o = a_1 v_i + a_2 v_i^2 \\supset a_1 A_c\\!\\left[1 + \\frac{2a_2}{a_1}m(t)\\right]\\!\\cos\\omega_c t',
-          keyInsight: `ka = 2a2/a1 = ${effectiveKa.toFixed(2)} V⁻¹ → μ = ${effectiveMu.toFixed(2)}. ${hasSpectralOverlap ? 'Warning: fc ≤ 3W causes baseband m² to overlap the lower sideband!' : 'Clean separation because fc > 3W.'}`,
+          explanation: isCubicActive
+            ? 'Nonideal cubic nonlinearity vo = a1·vi + a2·vi² + a3·vi³ alters the carrier gain, generates 3rd-order intermodulation at fc ± 2fm inside the AM band, and adds a 3fc harmonic.'
+            : 'Passes vi(t) through an ideal quadratic transfer vo = a1·vi + a2·vi². Squaring creates the wanted 2·a2·Ac·m(t)cos(ωct) product plus unwanted baseband a2·m²(t) (0..2W) and a 2fc harmonic.',
+          formulaTex: isCubicActive
+            ? 'v_o = a_1 v_i + a_2 v_i^2 + a_3 v_i^3'
+            : 'v_o = a_1 v_i + a_2 v_i^2 \\supset a_1 A_c\\!\\left[1 + \\frac{2a_2}{a_1}m(t)\\right]\\!\\cos\\omega_c t',
+          keyInsight: isCubicActive
+            ? `Cubic a3=${a3Coeff.toFixed(2)} shifts carrier to ${effectiveCarrierAmp.toFixed(2)} V and creates fc±2fm IMD (${cubicImd2fmAmpV.toFixed(3)} V) + 3fc (${cubicThirdHarmonicAmpV.toFixed(3)} V).`
+            : `ka = 2a2/a1 = ${effectiveKa.toFixed(2)} V⁻¹ → μ = ${effectiveMu.toFixed(2)}. ${hasSpectralOverlap ? 'Warning: fc ≤ 3W causes baseband m² to overlap the lower sideband!' : 'Clean separation because fc > 3W.'}`,
         },
       ),
       makeStage(
@@ -686,9 +959,9 @@ export function evaluateConventionalAmChain(options: {
         envelopeLower,
         {
           explanation:
-            'A sharp bandpass filter centered at fc with width 2W passes the carrier and AM sidebands while rejecting baseband m, m² (0..2W) and the 2fc harmonic.',
-          formulaTex: 's_{\\text{AM}}(t) = a_1 A_c\\!\\left[1 + k_a m(t)\\right]\\cos(2\\pi f_c t)',
-          keyInsight: effectiveMu > 1 ? 'Over-modulation (μ > 1): envelope crosses zero and reverses phase!' : 'Envelope tracks 1 + ka·m(t) cleanly.',
+            'A sharp bandpass filter centered at fc passes the [fc − W, fc + W] AM band while rejecting baseband m, m² (0..2W) and high harmonics (2fc, 3fc).',
+          formulaTex: 's_{\\text{AM}}(t) = A_{c,\\text{eff}}\\left[1 + k_a m(t)\\right]\\cos(2\\pi f_c t)',
+          keyInsight: effectiveMu > 1 ? 'Over-modulation (μ > 1): envelope crosses zero and reverses carrier phase by 180°!' : 'Envelope tracks 1 + ka·m(t) cleanly.',
         },
       ),
     );
@@ -714,7 +987,7 @@ export function evaluateConventionalAmChain(options: {
       makeStage(
         'am-sw',
         'Diode Switch v2(t)',
-        `Vγ = ${diodeThresholdV.toFixed(2)} V`,
+        `Vγ = ${diodeThresholdV.toFixed(2)} V (D=${(switchingDutyCycle * 100).toFixed(0)}%)`,
         'carrier',
         timeAxisSec,
         nonlinearRawSamples,
@@ -723,9 +996,9 @@ export function evaluateConventionalAmChain(options: {
         undefined,
         {
           explanation:
-            'Forward-biased when v1 ≥ Vγ and off when v1 < Vγ, effectively multiplying v1(t) by a square-wave switching train p(t) containing DC, fc, 3fc, 5fc harmonics.',
-          formulaTex: 'v_2(t) \\approx v_1(t)\\,p(t),\\quad p(t)=\\frac{1}{2}+\\frac{2}{\\pi}\\sum_{n=1}^{\\infty}\\frac{(-1)^{n-1}}{2n-1}\\cos[2\\pi(2n-1)f_c t]',
-          keyInsight: `Effective sensitivity ka = 4/(πAc) = ${effectiveKa.toFixed(2)} V⁻¹ → μ = ${effectiveMu.toFixed(2)}.`,
+            'Forward-biased when v1 ≥ Vγ and off when v1 < Vγ, multiplying v1(t) − Vγ by a switching train p(t) of duty cycle D = arccos(Vγ/Ac)/π containing DC, fc, and harmonics.',
+          formulaTex: 'p(t) = D + \\sum_{n=1}^{\\infty}\\frac{2}{n\\pi}\\sin(n\\pi D)\\cos(2\\pi n f_c t)',
+          keyInsight: `Duty D=${(switchingDutyCycle * 100).toFixed(1)}%, Ac_eff=${effectiveCarrierAmp.toFixed(2)} V, ka=${effectiveKa.toFixed(2)} V⁻¹ → μ=${effectiveMu.toFixed(2)}.`,
         },
       ),
       makeStage(
@@ -740,9 +1013,12 @@ export function evaluateConventionalAmChain(options: {
         envelopeLower,
         {
           explanation:
-            'Extracts only the fundamental fc component from the switched half-wave train, removing baseband m(t) and odd harmonics at 3fc, 5fc.',
-          formulaTex: 'v_o|_{f_c} = \\frac{A_c}{2}\\!\\left[1 + \\frac{4}{\\pi A_c}m(t)\\right]\\cos(2\\pi f_c t)',
-          keyInsight: `Output carrier amplitude halves to Ac/2 = ${(carrierAmpV * 0.5).toFixed(2)} V due to the 1/2 fundamental weight of p(t).`,
+            'Extracts only the fundamental fc component from the switched half-wave train, removing baseband m(t) and harmonics (2fc if D≠0.5, 3fc, 5fc).',
+          formulaTex:
+            diodeThresholdV <= 1e-4
+              ? 'v_o|_{f_c} = \\frac{A_c}{2}\\!\\left[1 + \\frac{4}{\\pi A_c}m(t)\\right]\\cos(2\\pi f_c t)'
+              : 'v_o|_{f_c} = A_{c,\\text{eff}}(V_\\gamma)\\left[1 + k_a(V_\\gamma)m(t)\\right]\\cos(2\\pi f_c t)',
+          keyInsight: `Output carrier amplitude = ${effectiveCarrierAmp.toFixed(2)} V (Ac/2 = ${(carrierAmpV * 0.5).toFixed(2)} V at Vγ = 0).`,
         },
       ),
     );
@@ -762,7 +1038,7 @@ export function evaluateConventionalAmChain(options: {
           explanation:
             'Direct mathematical AM multiplier producing carrier plus upper and lower sidebands with envelope Ac[1 + μ·m_norm(t)].',
           formulaTex: 's(t) = A_c[1 + k_a m(t)]\\cos(2\\pi f_c t)',
-          keyInsight: effectiveMu > 1 ? 'Over-modulated (μ > 1): envelope phase reverses.' : 'Clean positive envelope.',
+          keyInsight: effectiveMu > 1 ? 'Over-modulated (μ > 1): envelope crosses zero and reverses phase.' : 'Clean positive envelope.',
         },
       ),
     );
@@ -781,9 +1057,9 @@ export function evaluateConventionalAmChain(options: {
       undefined,
       {
         explanation:
-          'Applies channel path attenuation and additive white Gaussian noise, followed by an RF/IF bandpass filter of width 2W around fc.',
+          'Applies channel path attenuation α and additive white Gaussian noise, followed by an RF/IF bandpass filter of width ≈ 2W around fc.',
         formulaTex: 'r(t) = \\alpha\\,s_{\\text{AM}}(t) + n_{\\text{BPF}}(t)',
-        keyInsight: noiseRmsV > 1e-6 ? `Pre-detection CNR = ${channelSnrDb.toFixed(1)} dB in BT = ${(2 * msgBwHz).toFixed(0)} Hz.` : 'Noise-free channel.',
+        keyInsight: noiseRmsV > 1e-6 ? `Pre-detection Input SNR = ${channelSnrDb.toFixed(1)} dB (CNR = ${preCnrDb.toFixed(1)} dB) in BT = ${(2 * msgBwHz).toFixed(0)} Hz.` : 'Noise-free channel.',
       },
     ),
     makeStage(
@@ -798,9 +1074,9 @@ export function evaluateConventionalAmChain(options: {
       undefined,
       {
         explanation:
-          'First half of the passive Envelope Detector: the diode conducts on positive RF half-cycles (forward-biased ON) and blocks negative half-cycles (reverse-biased OFF).',
+          'First stage of the passive Envelope Detector: the diode conducts on positive RF half-cycles (forward-biased ON) and blocks negative half-cycles (reverse-biased OFF).',
         formulaTex: 'v_{\\text{rect}}(t) = \\max\\!\\big(0,\\, r(t)\\big)',
-        keyInsight: 'No local oscillator or carrier synchronization is needed—only passive rectification.',
+        keyInsight: effectiveMu > 1 ? 'Warning: phase reversals during μ > 1 fold negative envelopes upward!' : 'No local oscillator needed—passive rectification restores baseband energy.',
       },
     ),
     makeStage(
@@ -815,7 +1091,7 @@ export function evaluateConventionalAmChain(options: {
       undefined,
       {
         explanation:
-          'Capacitor charges rapidly to positive carrier peaks and discharges slowly through R between peaks. RC must satisfy 1/fc ≪ RC ≤ √(1−μ²)/(μ·2πfm).',
+          'Capacitor charges rapidly to positive carrier peaks (diode ON) and discharges exponentially through R between peaks (diode OFF). Valid sinusoidal window: 1/fc ≪ RC ≤ √(1−μ²)/(μ·2πfm).',
         formulaTex: '\\frac{1}{f_c} \\ll RC \\le \\frac{\\sqrt{1 - \\mu^2}}{\\mu\\,2\\pi f_m}',
         keyInsight:
           rcStatus === 'too-fast'
@@ -837,9 +1113,14 @@ export function evaluateConventionalAmChain(options: {
       undefined,
       {
         explanation:
-          'Series DC-blocking capacitor removes the steady carrier pedestal Ac so only the zero-mean message waveform m̂(t) reaches the loudspeaker.',
+          'Series DC-blocking capacitor removes the steady carrier pedestal so only the zero-mean message waveform m̂(t) reaches the loudspeaker.',
         formulaTex: '\\hat{m}(t) \\propto v_{\\text{RC}}(t) - \\overline{v_{\\text{RC}}}',
-        keyInsight: effectiveMu > 1 ? 'Envelope inversion (μ > 1) causes severe harmonic distortion at the detector!' : `Audio SNR = ${noiseRmsV > 1e-6 ? `${outputSnrDb.toFixed(1)} dB` : '∞'}.`,
+        keyInsight:
+          effectiveMu > 1
+            ? `Envelope folding distortion (μ > 1): waveform SINAD = ${outputSinadDb.toFixed(1)} dB.`
+            : noiseRmsV > 1e-6
+            ? `Post-Detection Output SNR = ${outputSnrDb.toFixed(1)} dB (Linear Theory: ${formulaOutputSnrDb.toFixed(1)} dB).`
+            : `Clean noise-free recovery (detector gain ratio = ${detectorGainRatio.toFixed(2)}×).`,
       },
     ),
   );
@@ -868,29 +1149,48 @@ export function evaluateConventionalAmChain(options: {
     nlTransferVo,
     trapezoidX,
     trapezoidY,
+    effectiveCarrierAmp,
     effectiveKa,
     effectiveMu,
     measuredMu,
+    trapezoidEnvelopeMu,
     hasSpectralOverlap,
     messageBwHz: msgBwHz,
+    measuredMsgBw99Hz,
     bpfCenterHz: carrierHz,
     bpfBandwidthHz,
+    loadResistanceOhm: rOhm,
     totalTxPowerW,
     formulaTxPowerW,
     carrierPowerW,
     sidebandPowerW,
+    usbPowerW,
+    lsbPowerW,
     efficiencyPct,
     formulaEfficiencyPct,
     transmissionBwHz: 2 * msgBwHz,
     channelSnrDb,
+    formulaChannelSnrDb,
+    preCnrDb,
     outputSnrDb,
+    formulaOutputSnrDb,
+    outputSinadDb,
+    detectorGainRatio,
+    rcPeriodMinMs,
     rcMinMs,
     rcMaxMs,
     rcRecommendedMs,
     rcStatus,
+    detectorDiagnostic,
     rcCurveMu,
     rcCurveMaxMs,
     rcCurveLowerMs,
+    isCubicActive,
+    cubicCarrierShiftV,
+    cubicImd2fmAmpV,
+    cubicThirdHarmonicAmpV,
+    switchingDutyCycle,
+    switchingFourierCoeffs,
   };
 }
 

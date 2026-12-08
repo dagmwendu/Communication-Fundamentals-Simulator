@@ -1,73 +1,105 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createSeededRng } from '../../engine/dsp';
-import { demodulateIqToAudioChunk, type SdrModScheme } from '../../engine/rtlSdr';
+import {
+  buildSyntheticRfIq,
+  demodulateIqToStereoAudio,
+  type AmDemodMethod,
+  type DeemphasisProfile,
+  type SdrModScheme,
+  type SdrSourceMode,
+  type SyntheticRfGenParams,
+} from '../../engine/rtlSdr';
 
 export interface SdrAudioConfig {
+  sourceMode: SdrSourceMode;
+  liveHasData: boolean;
   scheme: SdrModScheme;
   cellularLocked: boolean;
-  snrDb: number;
-  tuningOffsetHz: number;
   sampleRateHz: number;
-  hasCarrier: boolean;
-  isLiveHardware: boolean;
-  recordedIqBuffer: Uint8Array | null;
+  tuningOffsetHz: number;
+  deemphasisProfile: DeemphasisProfile;
+  stereoMode: 'stereo' | 'mono';
+  pilotPhaseErrorDeg: number;
+  nfmDeviationHz: number;
+  amDemodMethod: AmDemodMethod;
+  amSyncCarrierErrorHz: number;
+  squelchMuted: boolean;
+  audioGain: number;
+  syntheticGenConfig: Omit<SyntheticRfGenParams, 'frameTick' | 'numComplexSamples'>;
 }
 
 const RING_SIZE = 96_000;
 
 export function useSdrAudio(config: SdrAudioConfig) {
   const [playing, setPlaying] = useState(false);
+  const [audioClipped, setAudioClipped] = useState(false);
+  const [audioRateHz, setAudioRateHz] = useState(48_000);
+
   const ctxRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
+
   const playingRef = useRef(playing);
   const cfgRef = useRef(config);
-  const idxRef = useRef(0);
-  const recCursorRef = useRef(0);
-  const rngRef = useRef(createSeededRng(981));
-
-  // Ring buffer for real demodulated IQ audio (Live WebUSB + Recorded .cu8 captures)
-  const ringRef = useRef(new Float32Array(RING_SIZE));
-  const writePosRef = useRef(0);
-  const readPosRef = useRef(0);
-
   playingRef.current = playing;
   cfgRef.current = config;
 
-  const pushPcmSamples = useCallback((samples: Float32Array) => {
-    const ring = ringRef.current;
+  // Dual-channel ring buffers populated purely by demodulateIqToStereoAudio(...)
+  const ringLRef = useRef(new Float32Array(RING_SIZE));
+  const ringRRef = useRef(new Float32Array(RING_SIZE));
+  const writePosRef = useRef(0);
+  const readPosRef = useRef(0);
+  const synthTickRef = useRef(0);
+
+  const pushStereoChunk = useCallback((left: Float32Array, right: Float32Array, clipped: boolean) => {
+    const rL = ringLRef.current;
+    const rR = ringRRef.current;
     let w = writePosRef.current;
-    for (let i = 0; i < samples.length; i++) {
-      ring[w] = samples[i];
+    const len = Math.min(left.length, right.length);
+    for (let i = 0; i < len; i++) {
+      rL[w] = left[i];
+      rR[w] = right[i];
       w = (w + 1) % RING_SIZE;
     }
     writePosRef.current = w;
+    setAudioClipped(clipped);
   }, []);
 
+  // Live hardware I/Q stream audio feeder (WebUSB or Local Bridge)
   const pushLiveIqPacket = useCallback(
     (iqUint8: Uint8Array) => {
       if (!playingRef.current) return;
       const c = cfgRef.current;
-      if (c.cellularLocked || c.scheme === 'SPECTRUM_ONLY') return;
+      if (c.sourceMode !== 'live' || c.cellularLocked || c.scheme === 'SPECTRUM_ONLY') return;
       const targetRate = ctxRef.current?.sampleRate ?? 48_000;
-      const pcm = demodulateIqToAudioChunk(
+      const chunk = demodulateIqToStereoAudio(
         iqUint8,
         c.sampleRateHz,
         c.tuningOffsetHz,
         c.scheme,
         c.cellularLocked,
-        targetRate,
+        {
+          targetAudioRateHz: targetRate,
+          deemphasisProfile: c.deemphasisProfile,
+          stereoMode: c.stereoMode,
+          pilotPhaseErrorDeg: c.pilotPhaseErrorDeg,
+          nfmDeviationHz: c.nfmDeviationHz,
+          amDemodMethod: c.amDemodMethod,
+          amSyncCarrierErrorHz: c.amSyncCarrierErrorHz,
+          audioGain: c.audioGain,
+          squelchMuted: c.squelchMuted,
+        },
       );
-      pushPcmSamples(pcm);
+      pushStereoChunk(chunk.left, chunk.right, chunk.clipped);
     },
-    [pushPcmSamples],
+    [pushStereoChunk],
   );
 
-  // Immediately stop and clear ring buffer if cellular band becomes active
+  // Immediately silence & flush buffers if cellular band is tuned or audio muted
   useEffect(() => {
-    if (config.cellularLocked) {
+    if (config.cellularLocked || config.scheme === 'SPECTRUM_ONLY') {
       readPosRef.current = writePosRef.current;
-      ringRef.current.fill(0);
+      ringLRef.current.fill(0);
+      ringRRef.current.fill(0);
       if (playing) {
         setPlaying(false);
         if (gainRef.current && ctxRef.current) {
@@ -75,13 +107,23 @@ export function useSdrAudio(config: SdrAudioConfig) {
         }
       }
     }
-  }, [config.cellularLocked, playing]);
+  }, [config.cellularLocked, config.scheme, playing]);
 
-  // Flush stale ring samples when switching source/capture
+  // Flush stale buffered audio when changing source mode / scheme
   useEffect(() => {
     readPosRef.current = writePosRef.current;
-    recCursorRef.current = 0;
-  }, [config.recordedIqBuffer, config.isLiveHardware, config.scheme]);
+    ringLRef.current.fill(0);
+    ringRRef.current.fill(0);
+    setAudioClipped(false);
+  }, [config.sourceMode, config.scheme]);
+
+  // Sync output volume dynamically without restarting audio node
+  useEffect(() => {
+    if (gainRef.current && ctxRef.current && playingRef.current) {
+      const targetGain = config.squelchMuted || config.cellularLocked ? 0 : 0.4;
+      gainRef.current.gain.setTargetAtTime(targetGain, ctxRef.current.currentTime, 0.02);
+    }
+  }, [config.squelchMuted, config.cellularLocked, config.audioGain]);
 
   useEffect(() => {
     return () => {
@@ -101,7 +143,8 @@ export function useSdrAudio(config: SdrAudioConfig) {
   }, []);
 
   const toggleListen = useCallback(async () => {
-    if (cfgRef.current.cellularLocked) return;
+    const cur = cfgRef.current;
+    if (cur.cellularLocked || cur.scheme === 'SPECTRUM_ONLY') return;
 
     if (playingRef.current) {
       setPlaying(false);
@@ -119,116 +162,108 @@ export function useSdrAudio(config: SdrAudioConfig) {
 
     if (!ctxRef.current) {
       const ctx = new AudioCtx();
+      setAudioRateHz(ctx.sampleRate);
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      const proc = ctx.createScriptProcessor(2048, 0, 1);
+      const proc = ctx.createScriptProcessor(2048, 0, 2);
 
       proc.onaudioprocess = (ev) => {
-        const out = ev.outputBuffer.getChannelData(0);
+        const outL = ev.outputBuffer.getChannelData(0);
+        const outR = ev.outputBuffer.getChannelData(1);
         const fs = ev.outputBuffer.sampleRate;
         const c = cfgRef.current;
 
-        if (!playingRef.current || c.cellularLocked || c.scheme === 'SPECTRUM_ONLY') {
-          out.fill(0);
+        if (!playingRef.current || c.cellularLocked || c.scheme === 'SPECTRUM_ONLY' || c.squelchMuted) {
+          outL.fill(0);
+          outR.fill(0);
           return;
         }
 
-        // 1. Live RTL-SDR hardware ring buffer playback
-        if (c.isLiveHardware) {
-          const ring = ringRef.current;
+        // LIVE mode: ONLY demodulated live hardware I/Q audio; zero fallback audio!
+        if (c.sourceMode === 'live') {
+          if (!c.liveHasData) {
+            outL.fill(0);
+            outR.fill(0);
+            return;
+          }
+          const rL = ringLRef.current;
+          const rR = ringRRef.current;
           let r = readPosRef.current;
           const w = writePosRef.current;
-          for (let i = 0; i < out.length; i++) {
+          for (let i = 0; i < outL.length; i++) {
             if (r !== w) {
-              out[i] = ring[r];
+              outL[i] = rL[r];
+              outR[i] = rR[r];
               r = (r + 1) % RING_SIZE;
             } else {
-              // Subtle underrun fade instead of harsh click
-              out[i] = i > 0 ? out[i - 1] * 0.92 : 0;
+              outL[i] = i > 0 ? outL[i - 1] * 0.92 : 0;
+              outR[i] = i > 0 ? outR[i - 1] * 0.92 : 0;
             }
           }
           readPosRef.current = r;
           return;
         }
 
-        // 2. Recorded .cu8 / .iq / .wav IQ-demodulated playback
-        if (c.recordedIqBuffer && c.recordedIqBuffer.length >= 16_384) {
-          const buf = c.recordedIqBuffer;
-          const ring = ringRef.current;
-          // Top up ring buffer with demodulated chunks straight from the .cu8 IQ buffer
-          let buffered = (writePosRef.current - readPosRef.current + RING_SIZE) % RING_SIZE;
-          let guard = 0;
-          while (buffered < out.length * 2 && guard < 8) {
-            guard++;
-            const iqChunkComplex = 16_384;
-            const chunkBytes = iqChunkComplex * 2;
-            const totalBytes = buf.length - (buf.length % 2);
-            const slice = new Uint8Array(chunkBytes);
-            let cur = recCursorRef.current;
-            for (let b = 0; b < chunkBytes; b++) {
-              slice[b] = buf[(cur + b) % totalBytes];
-            }
-            recCursorRef.current = (cur + chunkBytes) % totalBytes;
-            const pcm = demodulateIqToAudioChunk(
-              slice,
-              c.sampleRateHz,
-              c.tuningOffsetHz,
-              c.scheme,
-              c.cellularLocked,
-              fs,
-            );
-            let w = writePosRef.current;
-            for (let p = 0; p < pcm.length; p++) {
-              ring[w] = pcm[p];
-              w = (w + 1) % RING_SIZE;
-            }
-            writePosRef.current = w;
-            buffered = (writePosRef.current - readPosRef.current + RING_SIZE) % RING_SIZE;
+        // SYNTHETIC mode: top up stereo ring from the SAME I/Q demodulator pipeline
+        let buffered = (writePosRef.current - readPosRef.current + RING_SIZE) % RING_SIZE;
+        let guard = 0;
+        while (buffered < outL.length * 2 && guard < 4) {
+          guard++;
+          const iqComplexCount = Math.max(4096, Math.round(c.sampleRateHz * (outL.length / fs)));
+          // Cap per chunk for smooth CPU load while keeping integer sample block
+          const cappedComplex = Math.min(32_768, Math.max(4096, iqComplexCount));
+          const tick = synthTickRef.current++;
+          const synthOut = buildSyntheticRfIq({
+            ...c.syntheticGenConfig,
+            frameTick: tick,
+            numComplexSamples: cappedComplex,
+          });
+          const chunk = demodulateIqToStereoAudio(
+            synthOut.iqUint8,
+            c.sampleRateHz,
+            c.tuningOffsetHz,
+            c.scheme,
+            c.cellularLocked,
+            {
+              targetAudioRateHz: fs,
+              deemphasisProfile: c.deemphasisProfile,
+              stereoMode: c.stereoMode,
+              pilotPhaseErrorDeg: c.pilotPhaseErrorDeg,
+              nfmDeviationHz: c.nfmDeviationHz,
+              amDemodMethod: c.amDemodMethod,
+              amSyncCarrierErrorHz: c.amSyncCarrierErrorHz,
+              audioGain: c.audioGain,
+              squelchMuted: c.squelchMuted,
+            },
+          );
+          const rL = ringLRef.current;
+          const rR = ringRRef.current;
+          let w = writePosRef.current;
+          for (let p = 0; p < chunk.left.length; p++) {
+            rL[w] = chunk.left[p];
+            rR[w] = chunk.right[p];
+            w = (w + 1) % RING_SIZE;
           }
-
-          let r = readPosRef.current;
-          const w = writePosRef.current;
-          for (let i = 0; i < out.length; i++) {
-            if (r !== w) {
-              out[i] = ring[r];
-              r = (r + 1) % RING_SIZE;
-            } else {
-              out[i] = 0;
-            }
-          }
-          readPosRef.current = r;
-          return;
+          writePosRef.current = w;
+          setAudioClipped(chunk.clipped);
+          buffered = (writePosRef.current - readPosRef.current + RING_SIZE) % RING_SIZE;
         }
 
-        // 3. Simulated fallback audio monitor
-        const snrLin = Math.pow(10, Math.max(0, c.snrDb) / 20);
-        const noiseScale = c.hasCarrier ? Math.min(0.65, 1.4 / Math.max(1, snrLin)) : 0.55;
-
-        for (let i = 0; i < out.length; i++) {
-          const sampleIdx = idxRef.current++;
-          const t = sampleIdx / fs;
-
-          let sig = 0;
-          if (c.hasCarrier) {
-            if (c.scheme === 'FM') {
-              const base = Math.abs(c.tuningOffsetHz) > 180_000 ? 330 : 440;
-              sig =
-                0.5 * Math.cos(2 * Math.PI * base * t) +
-                0.3 * Math.cos(2 * Math.PI * (base * 1.25) * t) +
-                0.2 * Math.cos(2 * Math.PI * (base * 1.5) * t);
-            } else {
-              const gate = 0.55 + 0.45 * Math.sin(2 * Math.PI * 2.2 * t);
-              sig =
-                gate *
-                (0.65 * Math.cos(2 * Math.PI * 620 * t) + 0.35 * Math.cos(2 * Math.PI * 1240 * t));
-            }
+        const rL = ringLRef.current;
+        const rR = ringRRef.current;
+        let r = readPosRef.current;
+        const w = writePosRef.current;
+        for (let i = 0; i < outL.length; i++) {
+          if (r !== w) {
+            outL[i] = rL[r];
+            outR[i] = rR[r];
+            r = (r + 1) % RING_SIZE;
+          } else {
+            outL[i] = 0;
+            outR[i] = 0;
           }
-
-          const u1 = Math.max(1e-9, rngRef.current());
-          const u2 = rngRef.current();
-          const hiss = noiseScale * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-          out[i] = Math.tanh((sig + hiss) * 0.42);
         }
+        readPosRef.current = r;
       };
 
       proc.connect(gain);
@@ -245,7 +280,7 @@ export function useSdrAudio(config: SdrAudioConfig) {
     readPosRef.current = writePosRef.current;
     setPlaying(true);
     if (gainRef.current && ctxRef.current) {
-      gainRef.current.gain.setTargetAtTime(0.32, ctxRef.current.currentTime, 0.02);
+      gainRef.current.gain.setTargetAtTime(0.4, ctxRef.current.currentTime, 0.02);
     }
   }, []);
 
@@ -256,5 +291,12 @@ export function useSdrAudio(config: SdrAudioConfig) {
     }
   }, []);
 
-  return { playing, toggleListen, stop, pushLiveIqPacket };
+  return {
+    playing,
+    audioClipped,
+    audioRateHz,
+    toggleListen,
+    stop,
+    pushLiveIqPacket,
+  };
 }

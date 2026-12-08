@@ -5,7 +5,7 @@ export type ThemeMode = 'light' | 'dark';
 
 export type ActiveRoute =
   | { kind: 'home' }
-  | { kind: 'topic'; topicId: string }
+  | { kind: 'topic'; topicId: string; focusStage?: number }
   | { kind: 'engine-demo' };
 
 export interface EngineDemoParams {
@@ -49,7 +49,7 @@ interface SimulatorState {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   navigateHome: () => void;
-  navigateTopic: (topicId: string) => void;
+  navigateTopic: (topicId: string, focusStage?: number) => void;
   navigateEngineDemo: () => void;
   setMobileNavOpen: (open: boolean) => void;
   setHelpOpen: (open: boolean) => void;
@@ -91,7 +91,8 @@ export const useSimulatorStore = create<SimulatorState>((set) => ({
     }),
 
   navigateHome: () => set({ route: { kind: 'home' }, mobileNavOpen: false }),
-  navigateTopic: (topicId) => set({ route: { kind: 'topic', topicId }, mobileNavOpen: false }),
+  navigateTopic: (topicId, focusStage) =>
+    set({ route: { kind: 'topic', topicId, focusStage }, mobileNavOpen: false }),
   navigateEngineDemo: () => set({ route: { kind: 'engine-demo' }, mobileNavOpen: false }),
   setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),

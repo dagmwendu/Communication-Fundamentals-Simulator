@@ -35,6 +35,12 @@ export interface BlockFlowNode {
   ioSummary: string;
   /** Plain-language explanation of how this block works */
   explanation: string;
+  /** Optional structured 3-question pedagogy: Enters / Operation / Time & Freq changes */
+  entersText?: string;
+  operationText?: string;
+  changesText?: string;
+  /** Optional expandable mathematical derivation */
+  derivationTex?: string;
   /** Live diagnostic showing the effect of the user's tunable parameters */
   liveEffectNote: string;
   /** Optional explicit semantic status (text always accompanies state) */
@@ -407,17 +413,52 @@ export function BlockFlowExplorer({
                 </div>
 
                 {/* Explanation + Formula Band */}
-                <div className="pt-2.5 border-t border-[var(--border-hairline)] grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-                  <div className="lg:col-span-7 space-y-1">
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                      {block.explanation}
-                    </p>
+                <div className="pt-2.5 border-t border-[var(--border-hairline)] grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                  <div className="lg:col-span-7 space-y-1.5">
+                    {block.entersText || block.operationText || block.changesText ? (
+                      <dl className="text-xs text-[var(--text-secondary)] space-y-1 leading-relaxed">
+                        {block.entersText && (
+                          <div>
+                            <dt className="inline font-semibold text-[var(--text-primary)]">Enters: </dt>
+                            <dd className="inline">{block.entersText}</dd>
+                          </div>
+                        )}
+                        {block.operationText && (
+                          <div>
+                            <dt className="inline font-semibold text-[var(--text-primary)]">Operation: </dt>
+                            <dd className="inline">{block.operationText}</dd>
+                          </div>
+                        )}
+                        {block.changesText && (
+                          <div>
+                            <dt className="inline font-semibold text-[var(--text-primary)]">Time &amp; Freq Effect: </dt>
+                            <dd className="inline">{block.changesText}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    ) : (
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        {block.explanation}
+                      </p>
+                    )}
                     <p className="text-xs font-medium text-[var(--accent-primary)]">
                       {block.liveEffectNote}
                     </p>
                   </div>
-                  <div className="lg:col-span-5 rounded bg-[var(--bg-surface-muted)] px-3 py-2 overflow-x-auto text-xs">
-                    <MathFormula tex={block.formulaTex} />
+                  <div className="lg:col-span-5 space-y-1.5">
+                    <div className="rounded bg-[var(--bg-surface-muted)] px-3 py-2 overflow-x-auto text-xs">
+                      <MathFormula tex={block.formulaTex} />
+                    </div>
+                    {block.derivationTex && (
+                      <details className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)]/60 px-2.5 py-1.5 text-xs">
+                        <summary className="cursor-pointer text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] select-none">
+                          Show step-by-step derivation
+                        </summary>
+                        <div className="mt-1.5 overflow-x-auto pt-1.5 border-t border-[var(--border-hairline)]">
+                          <MathFormula tex={block.derivationTex} />
+                        </div>
+                      </details>
+                    )}
                   </div>
                 </div>
 

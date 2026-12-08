@@ -32,12 +32,14 @@ export function NoiseInFmPage() {
   const [limiterEnabled, setLimiterEnabled] = useState(true);
   const [amInterferencePct, setAmInterferencePct] = useState(20);
   const [sweepingGamma, setSweepingGamma] = useState(false);
+  const [sweepingAc, setSweepingAc] = useState(false);
   const [customAudioBuffer, setCustomAudioBuffer] = useState<Float32Array | null>(null);
   const [customSampleRate, setCustomSampleRate] = useState<number>(44100);
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
 
   const resetPage = () => {
     setSweepingGamma(false);
+    setSweepingAc(false);
     setSourceKind('sinusoid');
     setAngleMode('fm');
     setMessageFreqHz(200);
@@ -60,6 +62,14 @@ export function NoiseInFmPage() {
     }, 340);
     return () => window.clearInterval(id);
   }, [sweepingGamma]);
+
+  useEffect(() => {
+    if (!sweepingAc) return;
+    const id = window.setInterval(() => {
+      setCarrierAmpV((prev) => (prev >= 2.35 ? 0.6 : Number((prev + 0.15).toFixed(2))));
+    }, 340);
+    return () => window.clearInterval(id);
+  }, [sweepingAc]);
 
   const data = useMemo(
     () =>
@@ -568,8 +578,14 @@ export function NoiseInFmPage() {
       title="Noise in FM"
       note="Trace FM and PM noise block by block from noisy channel & AM fading through Carson IF BPF, Hard Limiter (±Ac), Zonal BPF, and Discriminator/Phase Detector. Tune γ, Δf, carrier amplitude Ac, Limiter ON/OFF, or flip FM ↔ PM to observe parabolic f² vs flat noise and 2π threshold clicks."
       formulas={[
-        { label: 'FM Parabolic PSD', tex: 'S_{n_o,\\text{FM}}(f) = \\frac{N_0 f^2}{A_c^2},\\quad S_{n_o,\\text{PM}}(f) = \\frac{N_0}{A_c^2}' },
-        { label: 'FM & PM FoM', tex: '\\text{FoM}_{\\text{FM}} = \\frac{3}{2}\\beta^2\\;(\\text{tone}),\\quad \\text{FoM}_{\\text{PM}} = \\frac{1}{2}\\beta_p^2' },
+        {
+          label: 'Pre & Post SNR (FM / PM)',
+          tex: '\\text{SNR}_{\\text{pre}}=\\frac{A_c^2}{2 N_0 B_T},\\quad \\text{SNR}_{o,\\text{FM}}=\\frac{3 k_f^2 P_m A_c^2}{2 W^3 N_0},\\quad \\text{SNR}_{o,\\text{PM}}=\\frac{k_p^2 P_m A_c^2}{2 W N_0}',
+        },
+        {
+          label: 'FOM & Noise PSD',
+          tex: '\\text{FOM}_{\\text{FM}}=3D^2 P_m\\;(\\tfrac{3}{2}\\beta^2\\text{ tone}),\\quad \\text{FOM}_{\\text{PM}}=k_p^2 P_m,\\quad S_{n_o,\\text{FM}}(f)=\\frac{N_0 f^2}{A_c^2}',
+        },
       ]}
       visualsAndControls={
         <div className="space-y-6">
@@ -599,30 +615,57 @@ export function NoiseInFmPage() {
                   <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                     FM/PM Noise &amp; Limiter Controls
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!sweepingGamma && gammaDb <= 4) setGammaDb(32);
-                      setSweepingGamma((v) => !v);
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
-                      sweepingGamma
-                        ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                        : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
-                    }`}
-                  >
-                    {sweepingGamma ? (
-                      <>
-                        <Pause className="h-3 w-3" aria-hidden="true" />
-                        <span>Stop sweep</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3" aria-hidden="true" />
-                        <span>Sweep γ</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSweepingAc(false);
+                        if (!sweepingGamma && gammaDb <= 4) setGammaDb(32);
+                        setSweepingGamma((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
+                        sweepingGamma
+                          ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                          : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
+                      }`}
+                    >
+                      {sweepingGamma ? (
+                        <>
+                          <Pause className="h-3 w-3" aria-hidden="true" />
+                          <span>Stop γ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3 w-3" aria-hidden="true" />
+                          <span>Sweep γ</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSweepingGamma(false);
+                        setSweepingAc((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
+                        sweepingAc
+                          ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                          : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
+                      }`}
+                    >
+                      {sweepingAc ? (
+                        <>
+                          <Pause className="h-3 w-3" aria-hidden="true" />
+                          <span>Stop Ac</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3 w-3" aria-hidden="true" />
+                          <span>Animate Ac</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Angle Mode FM vs PM */}
@@ -851,30 +894,37 @@ export function NoiseInFmPage() {
                 <TheoryCurvePlot
                   title="FoM vs Deviation Ratio D"
                   xLabel="Deviation Ratio D = Δf / W"
-                  yLabel="Linear FoM (SNR_out / γ)"
+                  yLabel="F (linear scale)"
                   xUnit=""
                   yUnit="×"
-                  xRange={[0.4, 3.5]}
+                  xRange={[0, 3.25]}
                   yRange={[0, maxFomY]}
                   series={[
                     {
-                      label: `Measured ${angleMode.toUpperCase()} FoM`,
+                      label: `Measured ${angleMode.toUpperCase()} F`,
                       role: 'recovered',
                       x: data.fomVsDAxis,
                       y: data.fomVsDMeasured,
                     },
                     {
-                      label: angleMode === 'fm' ? 'Theory 3D²·Pm' : 'Theory D²·Pm',
+                      label: angleMode === 'fm' ? 'Ideal FM F = 3D²·Pm' : 'Ideal PM F = D²·Pm',
                       role: 'theory',
                       x: data.fomVsDAxis,
                       y: data.fomVsDTheory,
                       dashed: true,
                     },
+                    {
+                      label: 'Baseband Ref (F = 1)',
+                      role: 'noise',
+                      x: data.fomVsDAxis,
+                      y: data.fomBasebandRef,
+                      dashed: true,
+                    },
                   ]}
                   kneeAnnotation={{
-                    x: Math.min(3.5, Math.max(0.4, data.devRatioD)),
+                    x: Math.min(3.2, Math.max(0, data.devRatioD)),
                     y: Math.min(maxFomY * 0.92, data.fomLinearTheory),
-                    label: `D=${data.devRatioD.toFixed(1)} (${data.fomLinearTheory.toFixed(1)}×)`,
+                    label: `D=${data.devRatioD.toFixed(1)}, F=${data.fomLinearTheory.toFixed(1)}`,
                   }}
                   height={255}
                   testId="fm-fom-vs-d"

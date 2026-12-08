@@ -1,0 +1,1087 @@
+# DSB-SC MODULE IMPROVEMENT — CIRCUIT GENERATION, COHERENT DEMODULATION AND CARRIER RECOVERY LABORATORY
+
+Act as a senior Analog Communication Systems professor, communication circuit designer, DSP engineer, and scientific visualization developer.
+
+You are modifying my EXISTING Communication Systems Simulator, specifically the existing DSB-SC AM module.
+
+The current DSB-SC page already contains:
+
+- Sinusoidal, triangular, pulse and audio message sources.
+- Message frequency and amplitude controls.
+- Balanced AM, Diode Ring and Product modulator selection.
+- Branch/diode imbalance adjustment.
+- DSB-SC waveform and spectrum.
+- Transmitter and receiver block pipeline.
+- Channel attenuation and noise.
+- Pre-detection bandpass filtering.
+- Local oscillator frequency and phase controls.
+- Squaring-loop carrier recovery.
+- Costas I/Q carrier recovery.
+- Lowpass filtering.
+- Recovered-message comparisons.
+- Audio monitoring.
+- Phase-error reference table.
+- Key numerical readouts.
+
+Your job is to IMPROVE, EXTEND AND ORGANIZE these existing features.
+
+THIS IS NOT A NEW MODULE AND NOT A REBUILD.
+
+## PART 1 — PROJECT PRESERVATION
+
+Before implementing:
+
+1. Inspect the existing DSB-SC page and all components.
+2. Inspect the existing transmitter generation implementations.
+3. Inspect the balanced, diode-ring and product modulator models.
+4. Inspect existing carrier suppression calculations.
+5. Inspect the receiver and channel implementation.
+6. Inspect the coherent detection implementation.
+7. Inspect the existing squaring-loop and Costas-loop functions.
+8. Inspect the current waveforms, FFT plots and spectrum calculations.
+9. Inspect the existing controls and state dependencies.
+10. Read /docs/STATE.md.
+
+Strict requirements:
+
+- Do not create another DSB-SC page.
+- Do not create a separate duplicate simulator.
+- Do not remove the existing working features.
+- Preserve the existing navigation and design language.
+- Preserve the existing clickable block-output inspection.
+- Reuse the existing DSP engine.
+- Reuse current plotting components.
+- Correct mathematical errors where necessary.
+- Improve the existing diagrams rather than replacing all of them.
+- Do not implement decorative circuits disconnected from the real DSP model.
+
+The objective is to make the existing DSB-SC module more like an interactive communication engineering laboratory.
+
+# PART 2 — INTRODUCTORY DSB-SC VISUALIZATION
+
+At the beginning of the existing DSB-SC page, add a small but informative introductory visualization.
+
+Do not make this a large introductory page.
+
+Show the following:
+
+Message signal m(t)
+         +
+Carrier Ac cos(2πfct)
+         ↓
+Multiplication / Modulation
+         ↓
+DSB-SC transmitted signal
+
+The fundamental mathematical model is:
+
+s(t) = Ac km m(t) cos(2πfct)
+
+Use a clearly defined gain convention.
+
+For a sinusoidal message:
+
+m(t) = Am cos(2πfmt)
+
+Derive:
+
+s(t) = (Ac km Am / 2)
+       [cos(2π(fc+fm)t) + cos(2π(fc-fm)t)]
+
+Show three synchronized small visualizations:
+
+1. Original message signal.
+2. Unmodulated carrier.
+3. Resulting DSB-SC signal.
+
+Beside these, show a compact frequency spectrum identifying:
+
+- Lower sideband at fc-fm.
+- Upper sideband at fc+fm.
+- Suppressed carrier at fc.
+
+The ideal zero-mean DSB-SC signal has no intentional carrier spectral line.
+
+Add a small animated demonstration that explains:
+
+- The carrier is multiplied by the message.
+- Both sidebands are generated.
+- The carrier is suppressed.
+- When m(t) changes sign, the RF carrier undergoes a 180° phase reversal.
+
+Allow the student to adjust message frequency, message amplitude and carrier frequency directly from this introductory visualization.
+
+All plots must be generated from the actual existing signal engine.
+
+# PART 3 — SEPARATE THE EXISTING PAGE INTO CLEAR EXPERIMENTAL SECTIONS
+
+Organize the existing page into the following main sections.
+
+SECTION A — DSB-SC Introduction
+
+SECTION B — DSB-SC Generation Methods
+
+SECTION C — Transmission Channel and Received Signal
+
+SECTION D — Demodulation and Carrier Recovery
+
+SECTION E — Performance Analysis and Comparison
+
+Use tabs, section navigation or expandable sections consistent with the current application.
+
+IMPORTANT:
+
+Generation and demodulation must be clearly separated.
+
+The transmitter experiments should not be mixed visually with the receiver carrier-recovery experiments.
+
+Preserve the useful existing block-by-block signal pipeline, but reorganize its inspection into meaningful transmitter and receiver sections.
+
+# PART 4 — DSB-SC GENERATION METHODS
+
+Create a dedicated section:
+
+DSB-SC GENERATION LABORATORY
+
+Include the three existing generation methods:
+
+1. Product Modulator.
+2. Balanced AM Modulator.
+3. Diode Ring Modulator.
+
+Each method should have its own properly arranged schematic or block diagram.
+
+Add a toggle between:
+
+- Circuit Schematic.
+- Functional Block Diagram.
+- Signal Analysis.
+
+Do not create a component-level circuit for a method when the lecture materials only provide a functional multiplier symbol or block diagram.
+
+Instead, provide the correct engineering representation and label it appropriately.
+
+## A. PRODUCT MODULATOR
+
+REFERENCE: Chapter 2, Slide 48.
+
+Use the analog multiplier architecture.
+
+The correct diagram should show:
+
+Message m(t) ───────┐
+                    ├── Analog Multiplier ── DSB-SC output
+Carrier cos(2πfct) ─┘
+
+Show the actual multiplication process.
+
+Use the defined gain model to generate the DSB-SC signal.
+
+Display:
+
+- Message input.
+- Carrier input.
+- Multiplier output.
+- DSB-SC waveform.
+- DSB-SC spectrum.
+
+Allow adjustment of:
+
+- Message amplitude.
+- Carrier amplitude.
+- Message frequency.
+- Carrier frequency.
+- Multiplier gain.
+- Carrier leakage.
+- Output gain.
+
+Include an optional multiplier nonlinearity model if supported.
+
+Demonstrate how nonideal multiplier behavior introduces residual carrier leakage and unwanted spectral components.
+
+Do not fabricate a transistor-level product-modulator circuit from the slide when one is not provided.
+
+Use an analog multiplier schematic symbol and a correct functional diagram.
+
+## B. BALANCED AM MODULATOR
+
+REFERENCE: Chapter 2, Slide 48.
+
+This must be displayed as two parallel AM-modulator branches, not one horizontal row.
+
+The architecture must show:
+
+                     ┌── AM Modulator (+m) ── s+(t) ──┐
+Message m(t) ────────┤                                ├── Subtractor ── DSB-SC
+                     └── AM Modulator (-m) ── s-(t) ──┘
+
+The carrier oscillator must be split and connected to both AM branches.
+
+Show the inversion of the message in the lower branch.
+
+Use the mathematical model:
+
+s+(t) = Ab[1 + kb m(t)]cos(2πfct)
+
+s-(t) = Ab[1 - kb m(t)]cos(2πfct)
+
+Output:
+
+sDSB-SC(t) = s+(t) - s-(t)
+
+= 2Ab kb m(t)cos(2πfct)
+
+Explain that the carrier terms cancel because the two AM branches are subtracted.
+
+Make scaling and normalization explicit so the output is consistent with the selected Ac and km values.
+
+Show:
+
+1. Original message.
+2. Inverted message.
+3. Shared carrier.
+4. Upper AM branch output.
+5. Lower AM branch output.
+6. Difference/subtractor output.
+7. Final DSB-SC spectrum.
+
+Allow adjustment of:
+
+- Branch gain.
+- Upper branch gain.
+- Lower branch gain.
+- Carrier distribution imbalance.
+- Message inversion error.
+- Relative branch phase.
+- Carrier amplitude.
+- Modulation sensitivity.
+
+Demonstrate ideal balance and nonideal balance.
+
+Show how imbalance introduces a residual carrier spectral component.
+
+Add a carrier-suppression measurement in dBc.
+
+Do not merely change a label when the imbalance slider moves; actually modify both branch signals and their resulting difference.
+
+## C. DIODE RING MODULATOR
+
+REFERENCE: Chapter 2, Slide 48.
+
+Reproduce the diode-ring topology shown in the lecture material.
+
+Use the actual balanced four-diode ring arrangement and transformers where the source circuit is available.
+
+Show:
+
+- Four diodes.
+- Input and output transformers.
+- Message input.
+- Carrier/local-oscillator drive.
+- Output terminals.
+- Subsequent bandpass filter.
+
+Preserve the correct electrical relationships and signal-flow directions.
+
+Explain the carrier-driven diode switching process.
+
+Show the ring modulator as an effective switching multiplier.
+
+The mathematical model should represent multiplication by a bipolar switching waveform where appropriate:
+
+q(t) = ±1
+
+vout(t) ≈ m(t)q(t)
+
+Then show the frequency-domain consequences.
+
+Explain that a square-wave switching waveform contains odd harmonics.
+
+Show the unwanted translated spectral components around odd carrier harmonics.
+
+Implement a bandpass filter centered on the desired carrier frequency to select the required DSB-SC output.
+
+Display:
+
+1. Message input.
+2. Carrier input.
+3. Diode switching waveform.
+4. Ring-modulator output before filtering.
+5. Frequency spectrum before filtering.
+6. Bandpass filter response.
+7. Output after filtering.
+8. Final DSB-SC spectrum.
+
+Allow adjustment of:
+
+- Carrier-drive amplitude.
+- Diode mismatch.
+- Transformer imbalance.
+- Switching threshold in the simplified diode model.
+- Message amplitude.
+- Carrier frequency.
+- Bandpass-filter bandwidth.
+
+Show how imperfect diode matching and transformer balance create carrier leakage.
+
+If a full device-level diode simulation is not feasible, use an appropriately labeled idealized ring-switching model.
+
+Do not claim a detailed nonlinear semiconductor SPICE simulation unless one actually exists.
+
+# PART 5 — CIRCUIT AND BLOCK-DIAGRAM LAYOUT REQUIREMENTS
+
+This is particularly important.
+
+The current application already has clickable blocks displayed mainly as a horizontal signal chain.
+
+Preserve this overview but provide a proper engineering diagram view for each generation method.
+
+Use the actual topology in the reference slides.
+
+For the Balanced AM Modulator:
+
+- Two vertically arranged parallel branches.
+- Shared carrier input.
+- Positive message in the upper branch.
+- Inverted message in the lower branch.
+- Output subtraction after both branches.
+
+For the Diode Ring Modulator:
+
+- Four-diode ring.
+- Correct transformer connections.
+- Carrier-drive connections.
+- Message input and output.
+- Following bandpass filter.
+
+For the Product Modulator:
+
+- Two inputs converging on an analog multiplier.
+- One DSB-SC output.
+
+For all diagrams:
+
+- Clearly drawn signal arrows.
+- Correct connections.
+- Readable block names.
+- Correct input/output placement.
+- Optional component labels.
+- Zoom and pan.
+- Reset-to-fit.
+- Clickable components and connection nodes.
+
+Do not arrange everything in a generic horizontal sequence when the engineering topology requires parallel branches or a different layout.
+
+# PART 6 — CHANNEL AND RECEIVER PREPARATION
+
+Preserve the existing channel and pre-detection filter functionality.
+
+Organize this section between generation and demodulation.
+
+Display:
+
+DSB-SC transmitter output
+        ↓
+Attenuation
+        ↓
+AWGN and interference
+        ↓
+Receiver bandpass filter
+        ↓
+Filtered received DSB-SC signal
+
+Allow adjustment of:
+
+- Channel attenuation.
+- AWGN level.
+- Noise spectral density.
+- Interfering signal amplitude.
+- Interfering frequency.
+- Frequency offset.
+- Phase disturbance.
+- Receiver BPF center frequency.
+- Receiver BPF bandwidth.
+
+Show:
+
+1. Transmitted waveform.
+2. Noisy received waveform.
+3. Spectrum before receiver BPF.
+4. BPF frequency response.
+5. Signal after BPF.
+6. Spectrum after BPF.
+
+The receiver filter must preserve the complete desired DSB-SC signal while rejecting unwanted noise and adjacent-channel interference.
+
+Keep all measurements consistent with the actual signal.
+
+IMPORTANT:
+
+The current page reports a channel CNR value.
+
+For ideal suppressed-carrier DSB-SC, do not automatically call the received signal measurement carrier-to-noise ratio because there is no intentional carrier component.
+
+Use:
+
+Predetection SNR
+
+or
+
+Received RF signal-to-noise ratio.
+
+Reserve CNR for cases with an actual defined carrier reference, such as an intentionally transmitted pilot or residual carrier.
+
+# PART 7 — DSB-SC DEMODULATION METHODS
+
+Create a dedicated section:
+
+DSB-SC DEMODULATION AND CARRIER RECOVERY LABORATORY
+
+Organize it into three separate methods:
+
+A. Coherent/Product Detection with an ideal synchronized LO.
+
+B. Squaring-Loop Carrier Recovery followed by coherent detection.
+
+C. Costas-Loop Carrier Recovery and coherent detection.
+
+These are receiver methods and must be presented separately from the three transmitter generation architectures.
+
+# PART 8 — METHOD A: COHERENT / SYNCHRONOUS PRODUCT DETECTION
+
+Implement the product detector.
+
+Diagram:
+
+Received DSB-SC ───────┐
+                       ├── Product Detector ── LPF ── DC removal/gain ── Message
+Local Oscillator ──────┘
+
+Use:
+
+r(t) = Ac km m(t)cos(2πfct)
+
+Local oscillator:
+
+LO(t) = ALO cos(2πfLOt + φ)
+
+Show the raw product-detector output and the resulting lowpass-filter output.
+
+For synchronized operation, derive:
+
+yLPF(t) = (Ac km ALO / 2)m(t)cos(φ)
+
+When using ALO = 2:
+
+yLPF(t) = Ac km m(t)cos(φ)
+
+Make sure the actual software multiplication scaling agrees with the selected LO amplitude.
+
+Display both the high-frequency product component and the baseband component before filtering.
+
+Allow adjustment of:
+
+- LO amplitude.
+- LO frequency.
+- LO phase.
+- LPF cutoff frequency.
+- LPF order.
+- DC removal.
+- Output gain.
+
+## PHASE-ERROR EXPERIMENT
+
+Provide selectable phase values:
+
+0°, 20°, 45°, 60°, 90°, 120°, 180°.
+
+Demonstrate:
+
+- 0°: maximum correctly polarized output.
+- 20°: slight amplitude reduction.
+- 45°: amplitude reduction.
+- 60°: further reduction.
+- 90°: ideal coherent output approaches zero.
+- 180°: recovered message is inverted.
+
+Show:
+
+- Original message.
+- Local oscillator waveform.
+- Multiplier output.
+- Recovered message.
+- Amplitude attenuation factor cos(φ).
+
+Distinguish constant phase error from time-varying phase error.
+
+## FREQUENCY-ERROR EXPERIMENT
+
+Allow:
+
+fLO = fc + Δf
+
+Derive the recovered baseband behavior:
+
+yLPF(t) = (Ac km ALO / 2)m(t)cos(2πΔft + φ)
+
+Demonstrate the effects of:
+
+- 0 Hz frequency error.
+- Small frequency error.
+- Moderate frequency error.
+- Large frequency error.
+
+Show the slow beating envelope, periodic attenuation, phase reversal and spectral effects.
+
+IMPORTANT:
+
+Do not combine phase-error and frequency-error controls into one parameter.
+
+They must be independently adjustable.
+
+# PART 9 — METHOD B: SQUARING-LOOP CARRIER RECOVERY
+
+REFERENCE: Chapter 2, Slide 55.
+
+Implement the carrier-recovery structure shown in the lecture.
+
+The diagram should represent:
+
+Received DSB-SC
+       ↓
+Square-law device
+       ↓
+Bandpass filter centered at 2fc
+       ↓
+Limiter
+       ↓
+Frequency divider ÷2
+       ↓
+Recovered carrier at fc
+
+Reproduce the actual arrangement from the lecture slide.
+
+Explain:
+
+s(t) = Ac km m(t)cos(2πfct)
+
+After squaring:
+
+s²(t) = [Ac² km² m²(t)/2]
+        [1 + cos(4πfct)]
+
+Show how a spectral component at 2fc is produced when the message has nonzero mean-square power.
+
+Implement the bandpass selection, limiting, and frequency division stages.
+
+Show the actual internal signals:
+
+1. Received DSB-SC.
+2. Squared waveform.
+3. Squared spectrum.
+4. Selected 2fc component.
+5. Limiter output.
+6. Divided-frequency output.
+7. Recovered carrier.
+8. Recovered-carrier spectrum.
+
+The generated carrier must be used by the subsequent coherent product detector.
+
+Allow adjustment of:
+
+- 2fc BPF bandwidth.
+- Filter center-frequency error.
+- Limiter threshold.
+- Squaring-loop input amplitude.
+- Divide-by-two phase.
+- Loop acquisition settings where implemented.
+
+Demonstrate:
+
+- Successful carrier extraction.
+- Low received signal level.
+- Excessive noise.
+- Incorrect 2fc filter tuning.
+- Carrier acquisition failure.
+- Residual carrier contamination.
+- 180° phase ambiguity.
+
+IMPORTANT:
+
+Explain the mean-square requirement of the message signal.
+
+Do not fabricate carrier recovery if the modeled input cannot support a usable 2fc component.
+
+# PART 10 — METHOD C: COSTAS LOOP
+
+REFERENCE: Chapter 2, Slide 56.
+
+This must be a properly arranged two-branch feedback circuit/block diagram.
+
+DO NOT display it as a single horizontal chain.
+
+Use the following topology:
+
+                         ┌── Product detector ── LPF ── I output ──┐
+Received DSB-SC ─────────┤                                       │
+                         │                                       ├── Phase
+                         │                                       │   discriminator
+                         │                                       │
+                         └── Product detector ── LPF ── Q output ─┘
+                                      ↑
+                               90° LO phase shift
+
+Phase discriminator
+       ↓
+Loop filter
+       ↓
+VCO control
+       ↓
+Local oscillator
+       ├── I-channel LO
+       └── 90° shifted Q-channel LO
+
+The VCO feedback must connect to both detector branches.
+
+Show the closed loop clearly.
+
+Use a mathematically consistent Costas-loop detector.
+
+For one common convention:
+
+I(t) ≈ K m(t)cos(φe)
+
+Q(t) ≈ K m(t)sin(φe)
+
+The phase discriminator may use a product-based error proportional to:
+
+e(t) ∝ m²(t)sin(2φe)
+
+with scaling and sign determined by the selected detector convention.
+
+Implement the actual loop-filtered feedback.
+
+The loop must evolve from its initial state through the numerical phase/frequency correction process.
+
+Display:
+
+1. Received DSB-SC.
+2. I-channel LO.
+3. Q-channel LO.
+4. I-channel product-detector output.
+5. Q-channel product-detector output.
+6. I-channel LPF output.
+7. Q-channel LPF output.
+8. Phase-discriminator output.
+9. Loop-filter output.
+10. VCO control signal.
+11. VCO instantaneous frequency.
+12. Phase error.
+13. Recovered message.
+14. Lock status.
+
+## INTERACTIVE COSTAS-LOOP CONTROLS
+
+Provide:
+
+- Initial LO frequency error.
+- Initial LO phase error.
+- VCO free-running frequency.
+- VCO sensitivity.
+- Phase detector gain.
+- Loop-filter bandwidth.
+- Loop-filter damping.
+- Initial loop state.
+- Input SNR.
+
+Provide:
+
+- Start acquisition.
+- Pause.
+- Reset.
+- Disturb phase.
+- Disturb frequency.
+- Replay acquisition.
+
+Demonstrate:
+
+- Unlocked state.
+- Frequency acquisition.
+- Phase correction.
+- Successful lock.
+- Tracking of a small frequency drift.
+- Sudden phase disturbance.
+- Loss of lock.
+- Recovery.
+
+Show the I/Q trajectory in a complex-plane visualization.
+
+Show the phase-error versus time plot.
+
+Show the VCO frequency versus time plot.
+
+Show the recovered output against the original message.
+
+The lock indicator must use an actual phase-error and frequency-error criterion.
+
+Do not hardcode a locked state.
+
+The DSB-SC Costas loop has phase ambiguity. Explain the possible 180° message polarity inversion.
+
+Use the selected loop discriminator's actual stable and unstable equilibrium behavior; do not assume all phase-error zeros are stable.
+
+# PART 11 — COMPONENT AND BLOCK-OUTPUT INSPECTION
+
+Preserve the existing feature that allows the student to click individual blocks.
+
+Upgrade it so that every important block or circuit node provides a detailed inspection panel.
+
+For every selected item show:
+
+INPUT:
+
+- Input waveform.
+- Input spectrum.
+- Input numerical values.
+
+OPERATION:
+
+- Purpose.
+- Mathematical equation.
+- Physical operation.
+- Adjustable parameters.
+
+OUTPUT:
+
+- Output waveform.
+- Output spectrum.
+- Relevant numerical measurements.
+- Explanation of the transformation.
+
+For the Balanced Modulator, clicking each branch must show its independent output.
+
+For the Diode Ring Modulator, clicking a diode, transformer, or output node should show the relevant signal or explain its switching function.
+
+For the Product Detector, show the raw multiplication product before lowpass filtering.
+
+For the Costas loop, allow inspection of both I and Q branches independently.
+
+For the squaring loop, expose the 2fc intermediate signal.
+
+All output plots must be generated by the same underlying simulation model.
+
+# PART 12 — MORE INTERACTIVE VISUALIZATIONS
+
+Improve the existing visualizations and add the following where appropriate.
+
+## A. Sideband Movement Visualization
+
+Allow the student to change message frequency.
+
+Show the lower and upper sidebands moving around the carrier.
+
+Show:
+
+fc - fm
+
+fc
+
+fc + fm
+
+Make clear that there is no intentional fc carrier line for ideal zero-mean DSB-SC.
+
+## B. Carrier Suppression Visualization
+
+Display:
+
+- Ideal spectrum.
+- Spectrum with branch imbalance.
+- Spectrum with diode mismatch.
+- Spectrum with carrier leakage.
+
+Allow adjustment of the imperfections.
+
+Display carrier suppression in dBc.
+
+Calculate it from the actual residual carrier relative to a clearly defined reference.
+
+## C. Time-Domain Phase Reversal
+
+Show the message crossing zero.
+
+Highlight the corresponding 180° carrier phase reversal.
+
+Display the RF waveform, complex envelope, and message signal together.
+
+## D. I/Q Complex-Envelope Visualization
+
+Provide an optional complex-plane view.
+
+Show:
+
+- I component.
+- Q component.
+- Complex envelope.
+- Magnitude.
+- Phase.
+- Phase reversal.
+
+Explain how the DSB-SC complex envelope changes sign with m(t).
+
+## E. Frequency-Domain Comparison
+
+Compare:
+
+- Original message spectrum.
+- Carrier spectrum.
+- Transmitted DSB-SC spectrum.
+- Received spectrum.
+- Coherent detector product spectrum.
+- Recovered baseband spectrum.
+
+Include clear frequency markers for fc-fm, fc and fc+fm for the single-tone case.
+
+For arbitrary message signals, display the corresponding translated spectral bands.
+
+# PART 13 — TUNABLE EXPERIMENT CONTROLS
+
+Preserve the existing source and control panels.
+
+Improve them with contextual controls.
+
+### MESSAGE SOURCE
+
+- Sinusoidal signal.
+- Triangular signal.
+- Pulse signal.
+- Built-in audio tone.
+- Uploaded audio.
+
+Controls:
+
+- Amplitude.
+- Frequency.
+- DC offset.
+- Phase.
+- Message bandwidth.
+
+### TRANSMITTER
+
+- Product/balanced/ring architecture.
+- Carrier frequency.
+- Carrier amplitude.
+- Modulator gain.
+- Branch imbalance.
+- Diode imbalance.
+- Carrier leakage.
+
+### CHANNEL
+
+- Attenuation.
+- AWGN.
+- Interference.
+- Frequency offset.
+- Phase disturbance.
+
+### RECEIVER
+
+- Receiver BPF bandwidth.
+- Local oscillator frequency.
+- Local oscillator phase.
+- Product-detector gain.
+- LPF cutoff.
+- LPF order.
+
+### CARRIER RECOVERY
+
+- Squaring-loop settings.
+- Costas-loop settings.
+- VCO settings.
+- Phase detector gain.
+- Loop-filter bandwidth.
+- Damping factor.
+- Acquisition settings.
+
+Only show controls relevant to the selected generation or demodulation method.
+
+Avoid overwhelming the user by displaying every parameter simultaneously.
+
+All parameter changes must update actual signals, diagrams, and numerical measurements.
+
+# PART 14 — CORRECT PERFORMANCE MEASUREMENTS
+
+Preserve the existing key readouts, but verify their mathematical definitions.
+
+Display:
+
+- Transmission bandwidth.
+- Carrier suppression.
+- Total transmitted signal power.
+- Received signal power.
+- Predetection SNR.
+- Postdetection SNR.
+- Recovery error.
+- Recovered message gain.
+- LO frequency error.
+- LO phase error.
+- Carrier recovery status.
+
+Use the actual signal and noise arrays to calculate performance metrics.
+
+Align original and recovered signals and compensate for known filter delay before calculating recovery error.
+
+Account for known system gain and DC offset.
+
+Do not silently normalize the recovered signal in a way that hides actual errors.
+
+Separate theoretical and simulated results.
+
+Do not call ideal DSB-SC signal-to-noise measurements CNR unless a carrier reference is deliberately present.
+
+# PART 15 — COMPARATIVE EXPERIMENTS
+
+Add a compact method-comparison facility.
+
+Allow students to compare:
+
+Generation:
+
+- Product modulator.
+- Balanced modulator.
+- Diode ring modulator.
+
+Demodulation:
+
+- Ideal coherent detector.
+- Squaring-loop carrier recovery and coherent detector.
+- Costas-loop carrier recovery and coherent detector.
+
+Use the same message and carrier settings for fair comparisons.
+
+Compare:
+
+- Circuit or block structure.
+- Number of functional stages.
+- Carrier suppression.
+- Sensitivity to imbalance.
+- Complexity.
+- Synchronization requirement.
+- Frequency error sensitivity.
+- Recovered message quality.
+- Noise behavior.
+
+Explain the engineering trade-offs.
+
+# PART 16 — IMPORTANT EDUCATIONAL COMPARISON
+
+Include a short demonstration of why a conventional envelope detector is not a valid general DSB-SC receiver.
+
+Use:
+
+Envelope(t) ∝ |m(t)|
+
+Show that the absolute-value operation removes the sign of the original bipolar message.
+
+Compare:
+
+- Original message.
+- DSB-SC signal.
+- Absolute-value envelope.
+- Incorrect envelope-detected output.
+- Correct coherent-detector output.
+
+This should be a comparison, not an additional valid DSB-SC demodulation method.
+
+# PART 17 — VALIDATION AND TESTING
+
+Test each actual implementation.
+
+GENERATION:
+
+1. Ideal product modulation.
+2. Ideal balanced modulation.
+3. Imperfect balanced modulation.
+4. Ideal diode-ring switching.
+5. Diode/transformer mismatch.
+6. Correct carrier suppression.
+7. Correct sideband positioning.
+8. Correct single-tone and arbitrary-message behavior.
+
+DEMODULATION:
+
+1. Ideal coherent detection.
+2. Phase errors.
+3. Frequency errors.
+4. Lowpass-filter bandwidth changes.
+5. Squaring-loop carrier recovery.
+6. Squaring-loop 180° ambiguity.
+7. Costas-loop acquisition.
+8. Costas-loop lock.
+9. Phase disturbance and recovery.
+10. AWGN effects.
+
+Verify that:
+
+- Actual block outputs match the equations.
+- Spectra agree with the time-domain signals.
+- Frequency markers are correct.
+- Carrier suppression matches the generated imbalance.
+- Coherent detection follows the actual LO phase and frequency.
+- Loop dynamics are real numerical simulations.
+- Recovered messages are compared with correctly aligned references.
+
+Do not report tests as passed without performing them.
+
+# PART 18 — UPDATE PROJECT DOCUMENTATION
+
+Update /docs/STATE.md without deleting existing project history.
+
+Record:
+
+- Existing components preserved.
+- New DSB-SC introductory visualization.
+- Separate generation section.
+- Product modulator improvements.
+- Balanced modulator circuit.
+- Diode ring circuit.
+- Separate demodulation section.
+- Coherent product detector.
+- Squaring-loop improvements.
+- Costas-loop improvements.
+- New plots and controls.
+- Mathematical corrections.
+- Tests performed.
+- Remaining limitations.
+
+Ensure the application builds successfully.
+
+# FINAL ACCEPTANCE CRITERIA
+
+The finished DSB-SC module must:
+
+1. Keep the existing DSB-SC page and its functionality.
+2. Have a small introductory DSB-SC visualization.
+3. Clearly separate generation from demodulation.
+4. Show Product, Balanced and Diode Ring generation methods.
+5. Reproduce the correct circuit topology where available in the lecture materials.
+6. Use a correct functional diagram when no full component-level circuit is provided.
+7. Display two parallel branches for the balanced modulator.
+8. Display the actual four-diode ring architecture.
+9. Include coherent/product detection.
+10. Include squaring-loop carrier recovery.
+11. Include the complete Costas-loop I/Q feedback architecture.
+12. Provide clickable circuit and block-output inspection.
+13. Show the actual waveform and spectrum at every important node.
+14. Provide independently adjustable phase and frequency errors.
+15. Demonstrate actual carrier acquisition and tracking.
+16. Preserve the existing audio-monitoring capability.
+17. Keep numerical measurements consistent with the DSP engine.
+18. Preserve all other modules in the simulator.
+
+The final module must be a practical, interactive DSB-SC generation, detection and carrier-recovery laboratory.
+
+Do not merely draw circuit symbols or rearrange the existing blocks.
+
+The actual mathematical models, interactive diagrams, circuit behavior, waveforms, spectra and numerical measurements must all be connected to the same functioning simulation engine.
+
+IMPLEMENT THE CHANGES DIRECTLY IN THE EXISTING APPLICATION.

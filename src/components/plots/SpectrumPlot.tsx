@@ -127,7 +127,11 @@ export function SpectrumPlot({
           ctx2d.font = '500 10px "IBM Plex Mono", monospace';
           ctx2d.textAlign = 'center';
           ctx2d.textBaseline = 'top';
-          const labelX = Math.max(margin.left + 46, Math.min(margin.left + plotW - 46, (x1 + x2) / 2));
+          const rightSafeMargin = leg ? 128 : 46;
+          const labelX = Math.max(
+            margin.left + 46,
+            Math.min(margin.left + plotW - rightSafeMargin, (x1 + x2) / 2),
+          );
           ctx2d.fillText(`BW = ${formatEngineeringNumber(f2 - f1)} Hz`, labelX, by + 4);
         }
 
@@ -165,7 +169,8 @@ export function SpectrumPlot({
           const ax = toPx(ann.x);
           const ay = ann.y !== undefined ? toPy(ann.y) : margin.top + 42;
           const minTop = bandwidthBracketHz ? margin.top + 42 : margin.top + 16;
-          const labelY = Math.max(minTop, ay - 6);
+          const maxBottom = margin.top + plotH - 6;
+          const labelY = Math.min(maxBottom, Math.max(minTop, ay - 6));
           ctx2d.fillStyle = ann.color ?? palette.text;
           ctx2d.font = '500 10px "IBM Plex Mono", monospace';
           ctx2d.textAlign = ax < margin.left + plotW * 0.7 ? 'left' : 'right';

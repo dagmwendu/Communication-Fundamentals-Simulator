@@ -240,6 +240,16 @@ export function HilbertComplexEnvelopePage() {
             className="w-full accent-[var(--accent-primary)]"
           />
         </label>
+
+        <div className="pt-2 border-t border-[var(--border-hairline)]">
+          <button
+            type="button"
+            onClick={() => useSimulatorStore.getState().navigateTopic('fourier-transform-bandwidth', 99)}
+            className="w-full px-3 py-2 text-xs font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white transition-colors"
+          >
+            Open in Euler&apos;s Identity &amp; Complex Exponential Lab →
+          </button>
+        </div>
       </div>
 
       <div className="xl:col-span-8 space-y-4">

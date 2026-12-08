@@ -1,0 +1,1402 @@
+# MASTER BUILD PROMPT — RTL-SDR REAL HARDWARE RECEIVER AND SYNTHETIC SDR LAB
+
+## PROJECT EXTENSION — IMPROVE THE EXISTING RTL-SDR MODULE
+
+Act as a senior Software Defined Radio (SDR) engineer, RF systems engineer, DSP researcher, and Electrical and Computer Engineering professor specializing in practical RTL-SDR receivers, digital downconversion, RF measurements, antenna systems, spectrum analysis, and analog communication systems.
+
+You are working on my EXISTING Communication Systems Simulator, developed in Google AI Studio.
+
+Your assignment is to thoroughly improve the existing RTL-SDR module, correct its technical and software problems, and make it a realistic interactive SDR learning and experimentation laboratory.
+
+This is a project modification, NOT a new application.
+
+The existing application contains theoretical lessons and end-to-end communication systems. The improved RTL-SDR module must connect these theoretical concepts to actual RF reception and digital signal processing.
+
+# PART 1 — STRICT PROJECT PRESERVATION
+
+Before changing anything:
+
+1. Inspect the entire existing RTL-SDR page.
+2. Inspect the existing React components and page architecture.
+3. Inspect the current signal-processing engine.
+4. Inspect spectrum, waterfall, waveform, and I/Q visualization components.
+5. Inspect USB connection and device initialization functions.
+6. Inspect all three current source modes: Live RTL-SDR, Recorded, and Simulated.
+7. Inspect all bundled capture data and imported-file functionality.
+8. Inspect frequency controls, tuner settings, sample-rate handling, decimation, antenna calculations, and receiver stages.
+9. Inspect the current topic registry and left-sidebar navigation.
+10. Read /docs/STATE.md.
+
+Implement improvements directly in the existing project.
+
+ABSOLUTE RULES:
+
+- Do not rebuild the entire application.
+- Do not create a new application.
+- Do not create another RTL-SDR page.
+- Do not change unrelated pages.
+- Do not modify the existing AM, FM, DSB-SC, SSB, VSB, or other theoretical modules unnecessarily.
+- Preserve the current design language and navigation.
+- Reuse existing visualization components.
+- Reuse existing signal-processing functions where technically correct.
+- Correct existing functions where they are inaccurate.
+- Avoid unnecessary packages.
+- Keep the application responsive.
+- Preserve all previously working features unless explicitly instructed to remove them below.
+
+Do not merely describe the changes. Implement the actual modifications.
+
+# PART 2 — REMOVE THE RECORDED MODE COMPLETELY
+
+This is a mandatory change.
+
+The current RTL-SDR interface has three signal-source options:
+
+1. Live RTL-SDR
+2. Recorded
+3. Simulated
+
+Remove the Recorded mode entirely.
+
+The currently bundled FM capture is not a verified authentic RF recording. It must not be represented as a real-world measurement or recorded hardware capture.
+
+Remove:
+
+- The Recorded source-selection button.
+- The RECORD CAPTURE banner.
+- The bundled 98.1 MHz recording.
+- Any preloaded or hardcoded .cu8 capture dataset.
+- Recorded-capture descriptions.
+- Recorded-only playback controls.
+- The associated fixed capture data arrays.
+- Any default recorded waveform, spectrum, waterfall, or I/Q dataset.
+- The import recorded .cu8 / .iq / .wav functionality from this RTL-SDR source selector.
+- References to RECORDED in the observation cards.
+- Any fixed numerical results that originate from that bundled capture.
+- Any logic that silently falls back to prerecorded data when hardware connection fails.
+
+Do not simply rename Recorded to Live.
+
+Do not relabel the synthetic capture as a recorded hardware capture.
+
+After removing this mode, the application must expose EXACTLY TWO signal-source modes:
+
+## MODE A — LIVE RTL-SDR
+
+Real I/Q samples from a physically connected RTL-SDR device.
+
+This mode must never use synthetic or prerecorded samples.
+
+If the hardware is unavailable, show an honest connection status.
+
+## MODE B — SYNTHETIC SDR LAB
+
+A dynamically generated educational RF environment.
+
+Generate signals mathematically using the existing DSP engine or properly implemented signal-generation functions.
+
+The synthetic environment can include:
+
+- FM broadcast stations.
+- FM mono and stereo.
+- AM broadcast signals.
+- Airband AM examples.
+- Narrowband FM.
+- Multiple adjacent stations.
+- Co-channel interference.
+- Additive white Gaussian noise.
+- Frequency offsets.
+- Frequency drift.
+- Fading.
+- Multipath effects.
+- Intermodulation examples.
+- Noise-only environments.
+
+Every synthetic visualization must have a visible label:
+
+SIMULATED SIGNAL — NOT MEASURED FROM REAL RF HARDWARE.
+
+Never present synthetic numerical results as real measurements.
+
+Synthetic signals should respond dynamically to changes in parameters.
+
+Do not use prerecorded samples as a substitute for synthetic signal generation.
+
+The same receiver DSP stages should process synthetic and actual live I/Q data wherever possible.
+
+# PART 3 — CORRECT THE USB CONNECTION ERROR
+
+The current application produces:
+
+Failed to execute 'requestDevice' on 'USB': Access to the feature "usb" is disallowed by permissions policy.
+
+Investigate the existing implementation.
+
+Do not repeatedly call navigator.usb.requestDevice when the browser has already blocked WebUSB.
+
+Understand that this error may originate from the hosting page, embedded iframe, or HTTP Permissions-Policy configuration.
+
+A React or JavaScript change alone cannot override an embedding page's USB permission policy.
+
+## A. Browser and USB capability diagnostics
+
+Before attempting direct USB connection, inspect:
+
+- Browser compatibility.
+- Secure-context status.
+- Whether navigator.usb is available.
+- Whether the document is running in an embedded frame.
+- Whether the USB feature is permitted by the applicable Permissions Policy.
+- Whether WebUSB access is available.
+- Whether the selected device is supported.
+
+Use appropriate browser capability checks.
+
+Do not assume that the browser supports WebUSB simply because the device is physically connected.
+
+## B. Correct connection behavior
+
+The requestDevice() call must happen directly within a user-triggered Connect button event.
+
+Do not initiate it automatically when the page loads or from a background effect.
+
+Prevent multiple simultaneous device-selection requests.
+
+Handle connection, disconnection, cancellation, and initialization failures.
+
+## C. Classify errors accurately
+
+Implement separate error states for:
+
+1. USB API unavailable.
+2. Insecure browser context.
+3. USB blocked by Permissions Policy.
+4. User cancelled the device chooser.
+5. Device not found.
+6. Unsupported USB device.
+7. Device initialization failed.
+8. USB interface already claimed.
+9. Device disconnected.
+10. USB transfer failed.
+11. Sample streaming stopped.
+12. Local bridge unavailable.
+
+For the exact permissions-policy error, display:
+
+USB ACCESS BLOCKED BY THE HOST ENVIRONMENT
+
+Explain that the current embedded page has not been granted WebUSB permission.
+
+Recommend opening the deployed application directly in a standalone browser tab.
+
+If the host controls the iframe, explain that it may need to grant the usb Permissions Policy feature through the appropriate iframe permission and response-header configuration.
+
+Never claim that the application has fixed the browser policy when it has not.
+
+# PART 4 — IMPLEMENT A LOCAL RTL-SDR BRIDGE AS A LIVE CONNECTION ALTERNATIVE
+
+This is particularly important because the current Google AI Studio environment may prevent direct browser USB access.
+
+Add a second hardware-connection transport inside LIVE RTL-SDR mode.
+
+The two available transports should be:
+
+A. Direct Browser USB (WebUSB), when permitted.
+
+B. Local RTL-SDR Bridge, running on the user's own computer.
+
+These are connection methods, not additional signal-source modes. Keep the application source selector limited to Live RTL-SDR and Synthetic SDR Lab.
+
+## Local bridge architecture
+
+Create an optional lightweight local Python service.
+
+The service should:
+
+1. Access an actual RTL-SDR dongle connected to the user's computer.
+2. Use a suitable RTL-SDR library based on librtlsdr, such as pyrtlsdr, after verifying compatibility.
+3. Read genuine I/Q samples.
+4. Expose the receiver's hardware status.
+5. Stream I/Q sample blocks to the web application through a local WebSocket connection.
+6. Support frequency changes.
+7. Support sample-rate changes.
+8. Support available tuner gain settings.
+9. Support supported AGC settings.
+10. Support Start, Stop, and Disconnect.
+11. Report actual device errors.
+12. Detect dropped or overflowing samples.
+
+The local bridge must execute on the computer physically connected to the RTL-SDR.
+
+Do not attempt to access the user's physical USB device from a remote Google AI Studio server.
+
+## Security requirements
+
+- Bind the bridge to localhost / 127.0.0.1 only.
+- Do not expose the SDR service to the public internet.
+- Apply strict origin checks.
+- Allow only the intended application origin.
+- Include a local pairing or session token where appropriate.
+- Avoid arbitrary remote commands.
+- Do not stream samples to a third-party service.
+- Do not transmit RF.
+
+Use binary I/Q WebSocket frames rather than JSON-encoded sample arrays where practical.
+
+Implement a small buffering strategy to avoid excessive UI rendering and sample loss.
+
+Create a /rtl-sdr-bridge directory containing:
+
+- Python bridge implementation.
+- Dependency requirements.
+- Installation instructions.
+- Windows setup instructions.
+- Start and stop instructions.
+- Troubleshooting instructions.
+- Hardware compatibility information.
+
+The bridge must provide a real hardware connection, not a simulated service.
+
+If implementing the bridge is not possible in the current environment, do not substitute fake live data. Implement the frontend adapter and provide the complete companion-service source code and setup documentation.
+
+# PART 5 — LIVE HARDWARE CONNECTION INTERFACE
+
+Improve the connection panel.
+
+Display:
+
+- Connection status.
+- Connection method.
+- Detected device name.
+- USB vendor ID and product ID, when available.
+- Tuner type, when detectable.
+- Device capabilities.
+- Supported frequency range.
+- Supported sample rates.
+- Supported tuner gain values.
+- Streaming status.
+- Actual sample rate.
+- Actual RF center frequency.
+- Current tuned frequency.
+- Current tuner gain.
+- AGC status.
+- Number of received I/Q samples.
+- Buffer overflows.
+- Dropped samples.
+- Last successful sample time.
+
+Use clear hardware states:
+
+NOT CONNECTED
+CHECKING DEVICE
+USB PERMISSION REQUIRED
+USB POLICY BLOCKED
+DEVICE SELECTED
+INITIALIZING
+CONNECTED
+STREAMING LIVE I/Q
+STREAM INTERRUPTED
+DISCONNECTED
+ERROR
+
+Do not display CONNECTED merely because a USB device chooser was opened.
+
+Do not display STREAMING until actual I/Q samples have arrived.
+
+If the stream stops, visibly indicate that the measurements are stale.
+
+If hardware connection fails, do not show synthetic signals in the Live interface.
+
+# PART 6 — IMPROVE THE COMPLETE RTL-SDR RECEIVER ARCHITECTURE
+
+The existing six-stage receiver chain is a good start, but it should be expanded into a technically complete receiver model.
+
+Implement a common stage architecture that adapts to the selected demodulation mode.
+
+## STAGE 1 — ANTENNA AND RF ENVIRONMENT
+
+Explain:
+
+- Incoming electromagnetic wave.
+- Frequency.
+- Wavelength.
+- Antenna polarization.
+- Antenna radiation pattern.
+- Antenna resonance.
+- Antenna gain.
+- Receive direction.
+- Environmental interference.
+
+Provide a manual antenna configuration panel.
+
+Include:
+
+- Antenna type.
+- Antenna model or description.
+- Intended operating frequency.
+- Frequency range from manufacturer specifications, when known.
+- Cable type.
+- Cable length.
+- Connector type.
+- Antenna gain, if known.
+
+Do not claim that the software automatically detects the connected antenna.
+
+The RTL-SDR can receive the antenna signal, but it cannot independently identify the antenna type, measure its radiation pattern, or determine its impedance.
+
+Clearly distinguish assumed antenna specifications from actual measurements.
+
+## STAGE 2 — RF FRONT END AND TUNER
+
+Explain the RF tuning architecture.
+
+Include:
+
+- RF preselection where present.
+- Tuner input.
+- Local oscillator.
+- Frequency translation.
+- Tuner filtering.
+- RF gain.
+- Tuner AGC.
+- Receiver sensitivity.
+- Frequency tuning.
+
+Display:
+
+- RF center frequency.
+- Tuner frequency.
+- Gain.
+- Selected band.
+- Actual supported range.
+- Signal overload indication.
+
+Distinguish hardware RF tuning from digital frequency tuning.
+
+Ensure that changing the RF center frequency actually commands the physical hardware in Live mode.
+
+In Synthetic mode, the corresponding control should generate the same effect through the synthetic receiver model.
+
+Do not permit unsupported frequencies.
+
+Obtain hardware capabilities rather than assuming every RTL-SDR dongle has the same tuner chip or frequency range.
+
+## STAGE 3 — ADC AND COMPLEX I/Q SAMPLING
+
+This is a fundamental SDR learning stage.
+
+Explain how the tuner and RTL2832U processing system produce digital I/Q samples.
+
+Display:
+
+- In-phase samples I[n].
+- Quadrature samples Q[n].
+- I/Q time-domain waveforms.
+- Complex baseband signal.
+- I/Q sample rate.
+- ADC quantization.
+- Dynamic range.
+- Clipping.
+- Quantization noise.
+- DC offset.
+- I/Q imbalance.
+
+For conventional RTL-SDR devices, explain the common 8-bit I/Q sample representation.
+
+Show how actual raw sample bytes are converted into correctly scaled I and Q components.
+
+For example:
+
+I[n] = (Iraw[n] - offset) / scale
+
+Q[n] = (Qraw[n] - offset) / scale
+
+Use the actual sample format reported by the receiver implementation.
+
+Explain that normalized I/Q samples are not automatically calibrated physical voltages.
+
+Display the I/Q trajectory or complex-plane representation.
+
+For FM signals, call this a complex-plane trajectory, not a digital symbol constellation.
+
+## STAGE 4 — DIGITAL DOWNCONVERSION
+
+Implement a real digital downconversion chain.
+
+Show the numerical oscillator:
+
+LO[n] = exp(-j2πf_offset n/Fs)
+
+Then:
+
+z_shifted[n] = z[n] × LO[n]
+
+Explain complex multiplication and frequency translation.
+
+Display:
+
+- Original I/Q spectrum.
+- NCO frequency.
+- Shifted spectrum.
+- Tuning offset.
+- Resulting baseband location.
+
+Explain why digital tuning cannot move outside the captured complex sample bandwidth.
+
+Clearly distinguish:
+
+RF tuner center frequency
+
+from:
+
+Digital NCO tuning offset.
+
+Show the actual tuned frequency using a consistent sign convention.
+
+## STAGE 5 — CHANNEL FILTERING AND DECIMATION
+
+Audit the existing implementation.
+
+The current interface shows:
+
+1.024 MSPS input
+÷4
+256 kSPS output
+
+Verify that the decimation is actually implemented correctly.
+
+CRITICAL:
+
+Do not downsample without proper anti-alias filtering.
+
+The correct processing order must include:
+
+Frequency translation
+→ Lowpass / channel filter
+→ Anti-alias filtering
+→ Decimation.
+
+Implement a selectable channel filter.
+
+Show:
+
+- Filter type.
+- Cutoff frequency.
+- Passband.
+- Stopband.
+- Transition width.
+- Filter order.
+- Frequency response.
+- Input sample rate.
+- Output sample rate.
+- Decimation factor.
+- Group delay.
+
+Explain:
+
+Fs_out = Fs_in / D
+
+where D is the decimation factor.
+
+Ensure that the resulting sampling rate is sufficient for the selected signal bandwidth.
+
+For example, wideband stereo FM needs enough bandwidth to retain the required RF channel information before FM detection.
+
+Do not select an excessively low sample rate that clips the useful channel spectrum.
+
+Validate the sample rate and decimation controls against the actual hardware capabilities.
+
+## STAGE 6 — DEMODULATION
+
+Provide real demodulation paths according to the selected reception mode.
+
+### A. Wideband FM Broadcast
+
+Implement the complex phase-difference discriminator.
+
+Let:
+
+z[n] = I[n] + jQ[n]
+
+Calculate:
+
+Δφ[n] = arg(z[n]z*[n-1])
+
+Then:
+
+f_inst[n] = Fs/(2π) × Δφ[n]
+
+Explain how phase change corresponds to instantaneous frequency.
+
+Account for:
+
+- Frequency deviation.
+- Residual frequency offset.
+- DC removal.
+- Gain calibration.
+- Audio bandwidth.
+- Filter delay.
+
+Show:
+
+- Input FM I/Q.
+- Instantaneous phase change.
+- Instantaneous frequency deviation.
+- Demodulated FM multiplex waveform.
+- Demodulated spectrum.
+
+Do not simply display a formula while showing an unrelated output waveform.
+
+### B. Narrowband FM
+
+Allow an NFM profile.
+
+Demonstrate the lower modulation bandwidth and different deviation settings.
+
+Use selectable profiles with editable values, rather than treating one deviation as universal.
+
+### C. AM Reception
+
+Implement an AM demodulator using the actual complex baseband signal.
+
+For envelope detection:
+
+A(t) = |z[n]|
+
+Then remove the DC component and apply appropriate audio filtering.
+
+Optionally include synchronous AM detection if implemented correctly.
+
+Demonstrate the effect of carrier frequency error, noise, and low signal level.
+
+Explain why a simple envelope detector behaves differently from an FM discriminator.
+
+Do not use FM demodulation on an AM signal.
+
+## STAGE 7 — FM MULTIPLEX AND STEREO DECODING
+
+Provide a separate educational FM stereo decoder.
+
+Display the actual demodulated multiplex signal.
+
+Explain and identify:
+
+- L+R audio channel.
+- 19 kHz stereo pilot.
+- 38 kHz DSB-SC L-R channel.
+- Upper and lower stereo sidebands.
+- Optional 57 kHz RDS component.
+
+For stereo decoding:
+
+1. Detect the 19 kHz pilot.
+2. Recover timing and phase.
+3. Regenerate the 38 kHz subcarrier.
+4. Coherently demodulate the L-R component.
+5. Recover L+R.
+6. Reconstruct left and right channels.
+
+Use:
+
+L = [(L+R)+(L-R)]/2
+
+R = [(L+R)-(L-R)]/2
+
+Show the effect of pilot synchronization error and incorrect 38 kHz phase.
+
+Provide MONO/STEREO selection.
+
+Allow the student to inspect the MPX spectrum.
+
+If RDS decoding is implemented, use an actual RDS demodulation method and validate its data. Otherwise, display the 57 kHz spectral region without pretending to decode RDS messages.
+
+## STAGE 8 — AUDIO FILTERING AND DE-EMPHASIS
+
+Implement:
+
+- Audio lowpass filter.
+- Appropriate audio bandwidth.
+- De-emphasis.
+- Optional noise filtering.
+- Squelch.
+- Audio gain.
+
+Provide selectable de-emphasis profiles:
+
+50 μs and 75 μs.
+
+Explain that the correct profile depends on the broadcast standard or region.
+
+Display:
+
+- Audio before filtering.
+- Audio after filtering.
+- Audio before de-emphasis.
+- Audio after de-emphasis.
+- Audio spectrum.
+
+Do not apply FM de-emphasis to AM reception.
+
+## STAGE 9 — AUDIO OUTPUT
+
+Use the actual demodulated samples.
+
+Provide:
+
+- Start audio.
+- Stop audio.
+- Volume.
+- Stereo/mono selection.
+- Audio waveform.
+- Audio spectrum.
+- Sample rate.
+- Clipping indication.
+
+Synthetic mode plays mathematically generated audio.
+
+Live mode plays only audio recovered from actual live samples.
+
+Do not play a hidden prerecorded file when Live mode is disconnected.
+
+# PART 7 — PROFESSIONAL SDR SPECTRUM ANALYZER
+
+The current spectrum analyzer should become a proper interactive SDR measurement instrument.
+
+Implement or improve:
+
+## A. Live RF Spectrum
+
+Show:
+
+- Center frequency.
+- Start frequency.
+- Stop frequency.
+- Frequency span.
+- Frequency offset.
+- Amplitude.
+- Noise floor.
+- Signal peaks.
+- Tuning marker.
+- Channel bandwidth.
+
+Use a correct frequency axis.
+
+Allow absolute frequency and relative frequency-offset views.
+
+## B. FFT
+
+Explain the FFT and show its relationship to the sampled I/Q signal.
+
+Allow selection of FFT length.
+
+For example:
+
+1024, 2048, 4096, 8192 points, subject to performance.
+
+Calculate:
+
+Frequency-bin spacing = Fs/N
+
+Explain that window equivalent noise bandwidth affects the actual resolution bandwidth of power measurements.
+
+Provide selectable windows:
+
+- Rectangular.
+- Hann.
+- Blackman.
+
+Explain spectral leakage and windowing.
+
+Implement appropriate FFT amplitude or power normalization.
+
+Clearly distinguish:
+
+- dBFS per bin.
+- dBFS/Hz.
+- Relative magnitude.
+- Power spectral density.
+- Estimated occupied bandwidth.
+
+Do not label an uncalibrated FFT amplitude as dBm.
+
+## C. Waterfall
+
+Implement a continuously updating waterfall.
+
+Show:
+
+- Frequency.
+- Time.
+- Signal level.
+- Dynamic range.
+- Noise floor.
+- Station occupancy.
+- Interference.
+- Fading.
+
+Provide:
+
+- Waterfall speed.
+- Color range.
+- Minimum and maximum dBFS.
+- Hold and averaging options where appropriate.
+
+In Live mode, the waterfall must be generated from incoming hardware samples.
+
+In Synthetic mode, it must be generated from the synthetic RF environment.
+
+## D. Signal Measurements
+
+Provide:
+
+- Peak frequency.
+- Peak level.
+- Channel power.
+- Estimated noise floor.
+- Estimated SNR.
+- Signal bandwidth.
+- Center-frequency error.
+- Frequency stability.
+- Clipping / overload state.
+
+Show the measurement method and whether the value is measured, estimated, or simulated.
+
+Never fabricate a signal measurement.
+
+# PART 8 — CORRECT RF POWER AND MEASUREMENT UNITS
+
+This is an important mathematical and measurement correction.
+
+The existing interface displays RMS voltage and calculates power using a 1-ohm load.
+
+Audit this implementation.
+
+An RTL-SDR's raw digital I/Q samples are not automatically physical voltages across a 1-ohm resistor.
+
+For uncalibrated hardware, display:
+
+- Raw ADC sample counts.
+- Normalized I/Q amplitude.
+- Relative dBFS.
+- Estimated noise floor.
+- Relative signal measurements.
+
+Do not display physical watts, dBm, dBμV, or antenna input voltage unless a valid calibration is available.
+
+To display calibrated absolute RF power, require an explicit calibration procedure or reference information, including relevant gain settings and frequency response.
+
+Add a clear distinction:
+
+MEASURED / CALIBRATED
+
+ESTIMATED
+
+SIMULATED
+
+Do not call a theoretical link-budget calculation a hardware measurement.
+
+If an actual calibration is unavailable, explicitly state:
+
+Absolute RF input power is not calibrated. Measurements are relative to the ADC full-scale reference.
+
+# PART 9 — ANTENNA ENGINEERING AND CALCULATORS
+
+Improve the antenna calculators.
+
+## A. Dipole Length
+
+Use:
+
+λ = c/f
+
+For a half-wave dipole:
+
+L_total ≈ λ/2
+
+Each quarter-wave arm:
+
+L_arm ≈ λ/4
+
+Show both values.
+
+Add an editable shortening factor to account for physical effects.
+
+Explain:
+
+- Free-space wavelength.
+- Practical dipole length.
+- Antenna resonance.
+- Frequency.
+- Polarization.
+- Feed point.
+- Matching.
+
+Ensure the interface does not confuse the length of one arm with the total dipole length.
+
+## B. Antenna Profiles
+
+Provide selectable profiles:
+
+- FM dipole.
+- Telescopic whip.
+- Broadband receive antenna.
+- Cellular-style blade antenna.
+- Custom antenna.
+
+Allow the student to enter:
+
+- Frequency range.
+- Antenna gain, if known.
+- Antenna impedance, if known.
+- Approximate efficiency.
+- Polarization.
+
+Do not assume that all antennas of the same general type have identical performance.
+
+Use manufacturer-specific specifications only when available.
+
+Explain why a cellular antenna designed for much higher frequencies can perform poorly at FM broadcast frequencies, depending on its actual design.
+
+Do not claim that the application can identify the physical antenna automatically.
+
+## C. VSWR and Impedance Matching
+
+Preserve the VSWR educational calculator, but correct its labeling.
+
+Use:
+
+|Γ| = (VSWR - 1)/(VSWR + 1)
+
+Mismatch loss:
+
+L_m = -10 log10(1 - |Γ|²)
+
+Delivered power fraction:
+
+1 - |Γ|²
+
+Clearly label user-adjusted VSWR values as theoretical or assumed.
+
+IMPORTANT:
+
+An ordinary RTL-SDR receiver cannot directly measure antenna VSWR or complex input impedance.
+
+Do not represent these values as actual live hardware measurements unless a suitable external RF measurement instrument is connected.
+
+# PART 10 — FREQUENCY PRESETS AND REGIONAL BAND SUPPORT
+
+Retain and improve useful band presets.
+
+### FM Broadcast
+
+Typical range:
+
+87.5–108 MHz.
+
+Allow regional frequency-grid configuration.
+
+Use the actual selected frequency.
+
+### Airband AM
+
+Typical educational range:
+
+118–137 MHz.
+
+Use AM demodulation, not the FM discriminator.
+
+### Medium-Wave AM
+
+Approximately 530–1700 kHz, depending on region.
+
+IMPORTANT:
+
+Many RTL-SDR devices require direct-sampling mode or an appropriate upconverter to receive this range.
+
+Do not claim this band works on every RTL-SDR dongle.
+
+Check the actual hardware capability and explain limitations.
+
+### Cellular Spectrum
+
+Use spectrum-only educational observation.
+
+Do not decode private cellular communications.
+
+Clearly label the receive-only limitation.
+
+Do not imply that an RTL-SDR can observe the entire 700–2700 MHz range simultaneously.
+
+The tuner frequency range and instantaneous captured bandwidth are device- and sample-rate-dependent.
+
+A frequency sweep may be shown as a sequential measurement if implemented, but must not be represented as simultaneous capture of the entire range.
+
+### Noise Floor
+
+Provide a noise measurement view.
+
+In Synthetic mode, generate a noise-only RF environment.
+
+In Live mode, measure the actual received noise and interference spectrum within the selected bandwidth, and do not automatically label it as ideal thermal noise.
+
+# PART 11 — CORRECT BANDWIDTH AND FM MEASUREMENTS
+
+The current interface reports an occupied bandwidth of approximately 62 kHz in a wideband FM stereo example.
+
+Audit this calculation.
+
+Do not confuse:
+
+- Baseband audio bandwidth.
+- FM multiplex bandwidth.
+- Instantaneous RF modulation spectrum.
+- Measured occupied RF bandwidth.
+- Carson's approximate bandwidth.
+- Receiver channel-filter bandwidth.
+
+For FM:
+
+B_Carson ≈ 2(Δf + W)
+
+where Δf is peak frequency deviation and W is the maximum relevant modulating frequency.
+
+For stereo FM, consider the actual composite multiplex content, including the L-R stereo information and optional 57 kHz RDS component.
+
+For an actual measured signal, report the occupied bandwidth using a clearly defined power or spectral threshold.
+
+Do not present a single occupied-bandwidth number as an exact theoretical result.
+
+Label theoretical and measured bandwidth separately.
+
+Validate sample rates and filter settings so the receiver does not accidentally exclude required FM stereo information.
+
+# PART 12 — FREQUENCY TUNING AND SAMPLE-RATE CONTROLS
+
+Improve the current tuner panel.
+
+Separate the following:
+
+1. RF center frequency.
+2. Digital tuning offset.
+3. Final tuned frequency.
+4. ADC sample rate.
+5. Internal I/Q sample rate.
+6. Decimated sample rate.
+7. Channel bandwidth.
+8. RF gain.
+9. Tuner AGC.
+10. RTL2832U or device AGC where supported.
+
+All values should update consistently.
+
+When a sample rate is changed:
+
+- Validate whether the device supports it.
+- Recalculate available capture bandwidth.
+- Revalidate channel filter bandwidth.
+- Recalculate decimation.
+- Recalculate frequency-bin spacing.
+- Update the waterfall and spectrum axes.
+
+Do not display unsupported sample rates.
+
+Do not use a continuous slider for hardware gain when the device only supports discrete gain values. Query and use the actual supported gain list.
+
+Allow automatic and manual gain where the hardware supports them.
+
+Warn about excessive RF gain and ADC clipping.
+
+# PART 13 — IMPROVE THE SIGNAL CHAIN EDUCATIONAL SYSTEM
+
+Keep the existing stage-by-stage signal chain, but expand it and make it genuinely educational.
+
+The recommended stages are:
+
+1. Antenna and RF Environment.
+2. RF Front End and Tuner.
+3. ADC and I/Q Sample Acquisition.
+4. Digital Downconversion.
+5. Channel Filtering and Decimation.
+6. Demodulation.
+7. FM Stereo / Multiplex Decoding, where applicable.
+8. Audio Filtering and De-emphasis.
+9. Audio Output.
+
+The exact stages should adapt to the selected operating mode.
+
+Each stage card must show:
+
+- Stage number.
+- Stage name.
+- Purpose.
+- Input signal.
+- Process performed.
+- Output signal.
+- Relevant mathematical equation.
+- Input and output sample rates.
+- Relevant parameters.
+- Time-domain waveform.
+- Frequency-domain spectrum.
+- Related communication theory.
+- Short explanation.
+
+When a stage is selected, show detailed explanations and larger plots.
+
+Animate the signal chain when requested.
+
+The animation must be linked to the actual signal data.
+
+Do not use a moving pulse as a substitute for signal processing.
+
+# PART 14 — COMMUNICATION SYSTEMS AND DSP TOPIC INTEGRATION
+
+This RTL-SDR page must become an integrated practical laboratory for the theoretical communication topics in my existing application.
+
+Inspect the actual existing sidebar topic registry.
+
+For every relevant topic, add a clickable theory reference or topic chip.
+
+Do not fabricate routes.
+
+For missing topics, add a short self-contained educational explanation instead of a broken link.
+
+Include the following concepts where relevant.
+
+### ANTENNA AND RF THEORY
+
+- Electromagnetic waves.
+- Wavelength.
+- Frequency and period.
+- Antenna resonance.
+- Half-wave dipole.
+- Quarter-wave antenna.
+- Polarization.
+- Radiation pattern.
+- Impedance matching.
+- VSWR.
+- Mismatch loss.
+- Feeder losses.
+- RF gain.
+
+### COMMUNICATION SYSTEM FUNDAMENTALS
+
+- Information signals.
+- Carrier signals.
+- Modulation.
+- Demodulation.
+- RF frequency translation.
+- Communication bandwidth.
+- Channel selection.
+- Interference.
+- Receiver sensitivity.
+
+### SOFTWARE DEFINED RADIO
+
+- SDR architecture.
+- Hardware versus software processing.
+- RTL2832U.
+- RF tuner.
+- Local oscillator.
+- ADC.
+- Complex I/Q representation.
+- In-phase and quadrature components.
+- Digital downconversion.
+- Numerical oscillator.
+- Channelization.
+
+### SIGNAL PROCESSING
+
+- Sampling theorem.
+- Nyquist frequency.
+- Aliasing.
+- Sample rate.
+- Decimation.
+- Digital filters.
+- Lowpass filtering.
+- FIR filtering.
+- Frequency response.
+- Group delay.
+- FFT.
+- Fourier transform.
+- Spectral leakage.
+- Windowing.
+- Frequency resolution.
+- Noise power spectral density.
+
+### ANALOG MODULATION
+
+- Conventional AM.
+- AM envelope detection.
+- FM.
+- Narrowband FM.
+- Wideband FM.
+- Frequency deviation.
+- FM modulation index.
+- FM discriminator.
+- Arctangent demodulation.
+- FM stereo multiplex.
+- DSB-SC stereo subcarrier.
+
+### NOISE AND RECEIVER PERFORMANCE
+
+- Thermal noise.
+- AWGN.
+- Noise floor.
+- SNR.
+- Receiver sensitivity.
+- Noise figure.
+- AGC.
+- Quantization noise.
+- Dynamic range.
+- ADC clipping.
+- RF overload.
+- Fading.
+- Co-channel interference.
+- Adjacent-channel interference.
+
+### FM STEREO
+
+- L+R.
+- L-R.
+- 19 kHz pilot.
+- 38 kHz suppressed subcarrier.
+- Coherent stereo detection.
+- Stereo separation.
+- De-emphasis.
+- Optional RDS spectrum and decoding.
+
+Each relevant topic should answer:
+
+1. What is the concept?
+2. Why is it necessary?
+3. Where does it appear in the RTL-SDR receiver?
+4. What does the student observe?
+5. Which mathematical equation describes it?
+
+Make the links between the practical stages and existing lessons explicit.
+
+# PART 15 — SYNTHETIC SDR LABORATORY
+
+The Synthetic mode should remain a powerful independent learning environment.
+
+It should not be a static demo.
+
+Allow the student to generate and modify:
+
+- FM broadcast signals.
+- Stereo FM multiplex.
+- AM broadcast signals.
+- Narrowband FM.
+- Adjacent-channel stations.
+- Co-channel interference.
+- AWGN.
+- Frequency offsets.
+- Frequency drift.
+- Multipath.
+- Fading.
+- Distortion.
+- Noise-only signals.
+
+Provide controls for:
+
+- Carrier frequency.
+- Message frequency.
+- Message waveform.
+- Modulation index.
+- Frequency deviation.
+- Carrier amplitude.
+- Signal-to-noise ratio.
+- Interference level.
+- Frequency spacing.
+- Sample rate.
+- ADC bit resolution.
+- Quantization.
+- Digital tuning offset.
+- RF gain model.
+
+The synthetic RF generator should generate complex I/Q samples from mathematically defined signals.
+
+Pass these samples through the same DSP receiver pipeline used in Live mode wherever practical.
+
+Every graph must be clearly labelled SIMULATED.
+
+Do not use fabricated hardware readings.
+
+Provide preset experiments that explain each phenomenon.
+
+# PART 16 — SYNTHETIC VERSUS LIVE COMPARISON
+
+Allow the student to compare the same receiver settings in both modes, but never merge their data.
+
+For example:
+
+- Synthetic FM at 98.1 MHz.
+- Live RTL-SDR tuned to 98.1 MHz.
+
+Explain that these are independent observations.
+
+Do not imply that the live hardware is receiving the synthetic signal.
+
+A comparison screen may show:
+
+- Synthetic spectrum.
+- Actual live spectrum.
+- Synthetic noise floor.
+- Actual live noise floor.
+- Synthetic demodulated signal.
+- Actual live demodulated signal.
+
+Make the origin of every measurement clear.
+
+Do not fabricate results if Live mode is disconnected.
+
+# PART 17 — INTERFACE IMPROVEMENTS
+
+Preserve the current visual style.
+
+Improve the layout so that it feels like a professional SDR measurement instrument.
+
+Use clearly separated sections:
+
+1. Connection and device status.
+2. Signal source selector.
+3. Main RF spectrum.
+4. Waterfall.
+5. I/Q and baseband analysis.
+6. Antenna and RF controls.
+7. Tuner and sample-rate controls.
+8. Signal-chain visualization.
+9. Detailed stage inspection.
+10. Demodulated audio.
+11. Key measurement readouts.
+12. Related communication theory.
+
+Keep the source selector simple:
+
+LIVE RTL-SDR | SYNTHETIC SDR LAB
+
+Display a clear mode indicator on all plots.
+
+Add useful loading, waiting, disconnected, and error states.
+
+Avoid unnecessary cards and decorative values.
+
+Maintain responsive layout and consistent typography.
+
+# PART 18 — TESTING AND ENGINEERING VALIDATION
+
+Perform real tests after implementation.
+
+## USB AND HARDWARE
+
+Test:
+
+1. WebUSB unavailable.
+2. USB Permissions Policy blocked.
+3. User cancels device selection.
+4. No compatible dongle connected.
+5. Supported dongle connected.
+6. Device initialization failure.
+7. Successful I/Q acquisition.
+8. Manual tuning.
+9. Sample-rate change.
+10. Gain change.
+11. Disconnect during streaming.
+12. Sample overflow and recovery.
+13. Local bridge startup and shutdown.
+14. Local bridge unavailable.
+
+Do not mark hardware tests as passed unless actual hardware is available and the test has been performed.
+
+## SYNTHETIC DSP
+
+Test:
+
+1. Single-tone FM.
+2. Wideband FM.
+3. Stereo FM multiplex.
+4. Single-tone AM.
+5. Noise-only spectrum.
+6. Two adjacent FM stations.
+7. Frequency offset.
+8. Digital tuning.
+9. Filtering and decimation.
+10. Correct anti-aliasing.
+11. FM arctangent discriminator.
+12. AM envelope detection.
+13. Audio recovery.
+14. FFT scaling.
+15. Waterfall updates.
+16. Noise and interference behavior.
+
+Compare theoretical predictions against simulation results.
+
+## MEASUREMENT VALIDATION
+
+Verify:
+
+- Correct frequency axes.
+- Correct FFT normalization.
+- Correct bandwidth definitions.
+- Correct sample-rate calculations.
+- Correct decimation.
+- Correct FM discriminator scaling.
+- Correct I/Q representation.
+- Correct RMS calculation.
+- Correct dBFS reference.
+- Correct noise measurement.
+- Correct antenna calculation.
+- Correct VSWR equations.
+- Correct distinction between model estimates and physical measurements.
+
+# PART 19 — FINAL ENGINEERING CHANGE REPORT
+
+After implementation, produce a report containing:
+
+1. Existing issues identified.
+2. Recorded mode features removed.
+3. USB permission error diagnosis.
+4. WebUSB connection changes.
+5. Local bridge implementation.
+6. Live hardware functions implemented.
+7. Synthetic RF generation improvements.
+8. DSP and receiver-chain corrections.
+9. Antenna-calculator corrections.
+10. Spectrum and waterfall improvements.
+11. Noise and measurement corrections.
+12. Educational topic integration.
+13. Tests actually performed.
+14. Remaining limitations.
+
+Update the existing /docs/STATE.md without deleting previous project history.
+
+Record any remaining tasks honestly.
+
+# FINAL ACCEPTANCE REQUIREMENTS
+
+The task is complete when:
+
+1. The RTL-SDR page contains exactly two source modes: Live RTL-SDR and Synthetic SDR Lab.
+2. The misleading Recorded mode is completely removed.
+3. No bundled synthetic capture is presented as genuine RF data.
+4. Synthetic mode produces signals through mathematical DSP generation.
+5. Live mode uses actual connected hardware I/Q samples.
+6. Live mode never silently switches to synthetic samples.
+7. The USB permissions-policy error is correctly detected and explained.
+8. A local RTL-SDR bridge provides an alternative hardware connection.
+9. The receiver chain is technically correct.
+10. Digital downconversion and decimation are correctly implemented.
+11. AM and FM demodulation work correctly in their respective modes.
+12. The FM stereo multiplex is represented correctly.
+13. Spectrum and waterfall measurements are meaningful.
+14. Physical measurements are not invented from uncalibrated sample values.
+15. Antenna calculations and VSWR explanations are correct.
+16. All relevant communication and DSP topics are connected to the existing lessons.
+17. Existing application pages remain functional.
+18. The project builds successfully.
+
+The final result should be a credible RTL-SDR educational receiver and practical DSP laboratory.
+
+Prioritize actual hardware acquisition, mathematically correct signal processing, honest RF measurement, detailed communication theory, and reliable error handling over visual appearance.
+
+IMPLEMENT THE ACTUAL CHANGES DIRECTLY IN THE EXISTING PROJECT.

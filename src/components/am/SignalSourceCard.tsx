@@ -13,6 +13,10 @@ export interface SignalSourceCardProps {
   onTogglePlay: (target: 'original' | 'recovered') => void;
   onAudioFileLoaded?: (samples: Float32Array, sampleRate: number, fileName: string) => void;
   audioFileName?: string | null;
+  audioSampleRateHz?: number | null;
+  audioBandwidthHz?: number;
+  onAudioBandwidthChange?: (hz: number) => void;
+  effectiveBandwidthHz?: number;
   videoMode?: boolean;
   onVideoModeChange?: (val: boolean) => void;
   freqMinHz?: number;
@@ -37,6 +41,10 @@ export function SignalSourceCard({
   onTogglePlay,
   onAudioFileLoaded,
   audioFileName,
+  audioSampleRateHz,
+  audioBandwidthHz,
+  onAudioBandwidthChange,
+  effectiveBandwidthHz,
   videoMode,
   onVideoModeChange,
   freqMinHz = 60,
@@ -135,29 +143,52 @@ export function SignalSourceCard({
       )}
 
       {sourceKind === 'audio-file' && audioFileName && (
-        <div className="text-[11px] font-mono text-[var(--text-secondary)] truncate bg-[var(--bg-surface-muted)] px-2.5 py-1.5 rounded border border-[var(--border-hairline)]">
-          Loaded: {audioFileName}
+        <div className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--bg-surface-muted)] px-2.5 py-1.5 rounded border border-[var(--border-hairline)] space-y-1">
+          <div className="truncate">Loaded: {audioFileName}</div>
+          {audioSampleRateHz && (
+            <div className="text-[10px] text-[var(--text-muted)]">
+              Input fs = {audioSampleRateHz.toLocaleString()} Hz (real-time anti-aliased slice)
+            </div>
+          )}
         </div>
       )}
       {uploadError && (
         <div className="text-[11px] text-amber-600 dark:text-amber-400">{uploadError}</div>
       )}
 
-      <label className="block space-y-1">
-        <div className="flex justify-between text-xs">
-          <span className="text-[var(--text-secondary)]">Message frequency fm</span>
-          <span className="font-mono tabular-nums font-medium">{messageFreqHz} Hz</span>
-        </div>
-        <input
-          type="range"
-          min={freqMinHz}
-          max={freqMaxHz}
-          step={10}
-          value={messageFreqHz}
-          onChange={(e) => onMessageFreqChange(Number(e.target.value))}
-          className="w-full accent-[var(--accent-primary)]"
-        />
-      </label>
+      {sourceKind === 'audio-file' && onAudioBandwidthChange && audioBandwidthHz !== undefined ? (
+        <label className="block space-y-1">
+          <div className="flex justify-between text-xs">
+            <span className="text-[var(--text-secondary)]">Audio LPF bandwidth W</span>
+            <span className="font-mono tabular-nums font-medium">{audioBandwidthHz} Hz</span>
+          </div>
+          <input
+            type="range"
+            min={300}
+            max={2000}
+            step={50}
+            value={audioBandwidthHz}
+            onChange={(e) => onAudioBandwidthChange(Number(e.target.value))}
+            className="w-full accent-[var(--accent-primary)]"
+          />
+        </label>
+      ) : (
+        <label className="block space-y-1">
+          <div className="flex justify-between text-xs">
+            <span className="text-[var(--text-secondary)]">Message frequency fm</span>
+            <span className="font-mono tabular-nums font-medium">{messageFreqHz} Hz</span>
+          </div>
+          <input
+            type="range"
+            min={freqMinHz}
+            max={freqMaxHz}
+            step={10}
+            value={messageFreqHz}
+            onChange={(e) => onMessageFreqChange(Number(e.target.value))}
+            className="w-full accent-[var(--accent-primary)]"
+          />
+        </label>
+      )}
 
       <label className="block space-y-1">
         <div className="flex justify-between text-xs">
@@ -174,6 +205,13 @@ export function SignalSourceCard({
           className="w-full accent-[var(--accent-primary)]"
         />
       </label>
+
+      {effectiveBandwidthHz !== undefined && (
+        <div className="text-[11px] font-mono text-[var(--text-muted)] flex justify-between pt-0.5">
+          <span>Effective message BW W:</span>
+          <span className="text-[var(--text-primary)] font-medium">{effectiveBandwidthHz.toFixed(0)} Hz (BT = {(2 * effectiveBandwidthHz).toFixed(0)} Hz)</span>
+        </div>
+      )}
 
       {/* Listen buttons for original & recovered (always clear for audio sources, also available for test tones) */}
       <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">

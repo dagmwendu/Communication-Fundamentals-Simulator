@@ -4,7 +4,11 @@ import {
   computeStageSpectrum,
   type AmSourceKind,
 } from '../../engine/amplitudeModulation';
-import { evaluateAmFamilyNoise, type AmFamilyScheme } from '../../engine/noiseAndLink';
+import {
+  evaluateAmFamilyNoise,
+  type AmFamilyScheme,
+  type AmPowerComparisonMode,
+} from '../../engine/noiseAndLink';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { PageTemplate, type ReadoutItem } from '../PageTemplate';
 import { BlockFlowExplorer, type BlockFlowNode } from '../am/BlockFlowExplorer';
@@ -28,6 +32,7 @@ export function NoiseInAmDsbSsbPage() {
   const [inputSnrDb, setInputSnrDb] = useState(20);
   const [loPhaseErrorDeg, setLoPhaseErrorDeg] = useState(0);
   const [ifBwMultiplier, setIfBwMultiplier] = useState(1.0);
+  const [powerMode, setPowerMode] = useState<AmPowerComparisonMode>('equal-pt');
   const [sweepingGamma, setSweepingGamma] = useState(false);
   const [customAudioBuffer, setCustomAudioBuffer] = useState<Float32Array | null>(null);
   const [customSampleRate, setCustomSampleRate] = useState<number>(44100);
@@ -43,6 +48,7 @@ export function NoiseInAmDsbSsbPage() {
     setInputSnrDb(20);
     setLoPhaseErrorDeg(0);
     setIfBwMultiplier(1.0);
+    setPowerMode('equal-pt');
   };
 
   useEffect(() => {
@@ -68,6 +74,7 @@ export function NoiseInAmDsbSsbPage() {
         inputSnrDb,
         loPhaseErrorDeg,
         ifBwMultiplier,
+        powerMode,
       }),
     [
       sourceKind,
@@ -78,6 +85,7 @@ export function NoiseInAmDsbSsbPage() {
       inputSnrDb,
       loPhaseErrorDeg,
       ifBwMultiplier,
+      powerMode,
     ],
   );
 
@@ -220,25 +228,29 @@ export function NoiseInAmDsbSsbPage() {
         diagramTitle: 'Block 3 · IF BPF',
         diagramSymbol: `CNR ${data.ifPreMeasuredSnrDb.toFixed(1)} dB`,
         outputWireLabel: 'r(t)',
-        blockTitle: 'Receiver IF Bandpass Filter Output r(t) = s(t) + n(t) (Pre-Detection)',
-        ioSummary: `s(t) + n(t) inside BT → Pre-detection SNR = ${data.ifPreMeasuredSnrDb.toFixed(
+        blockTitle: 'Receiver IF Bandpass Filter Output r(t) = s(t) + n(t) (SNR_pre at BT)',
+        ioSummary: `s(t) + n(t) inside BT → Pre-detection SNR_pre = ${data.ifPreMeasuredSnrDb.toFixed(
           1,
         )} dB (Theory: ${data.ifPreTheorySnrDb.toFixed(1)} dB)`,
         explanation:
-          'Before demodulation, signal and noise add at the IF filter output. Because SSB passes half the bandwidth (W vs 2W), its pre-detection SNR is +3 dB higher than DSB-SC—yet equal after LPF.',
+          'At the RF/IF BPF output (BT), signal and noise combine. Unlike DSB-SC (BT = 2W), SSB admits half the bandwidth (BT = W) with zero noise folding across fc.',
         liveEffectNote:
           activeScheme === 'am' && data.isBelowAmThreshold
             ? `Pre-detection AM CNR = ${data.amCnrDb.toFixed(1)} dB is below threshold: carrier no longer dominates noise phasor!`
-            : `Pre-detection IF SNR = ${data.ifPreMeasuredSnrDb.toFixed(1)} dB at γ = ${inputSnrDb} dB.`,
+            : activeScheme === 'ssb'
+            ? `No folding penalty: SSB admits W (${Math.round(bw)} Hz) instead of 2W, keeping SNR_pre = ${data.ifPreMeasuredSnrDb.toFixed(1)} dB.`
+            : `Pre-detection SNR_pre = ${data.ifPreMeasuredSnrDb.toFixed(1)} dB inside BT = ${Math.round(data.chain.ifBwHz)} Hz.`,
         statusLabel:
           activeScheme === 'am' && data.isBelowAmThreshold
             ? `Low CNR (${data.amCnrDb.toFixed(1)} dB)`
-            : `IF SNR ${data.ifPreMeasuredSnrDb.toFixed(1)} dB`,
+            : `SNR_pre ${data.ifPreMeasuredSnrDb.toFixed(1)} dB`,
         statusTone: activeScheme === 'am' && data.isBelowAmThreshold ? 'warning' : 'nominal',
         formulaTex:
-          activeScheme === 'ssb'
-            ? '\\text{SNR}_{\\text{pre,SSB}} = \\frac{P_T}{N_0 W} = \\gamma'
-            : '\\text{SNR}_{\\text{pre,AM/DSB}} = \\frac{P_T}{2 N_0 W} = \\frac{\\gamma}{2}',
+          activeScheme === 'am'
+            ? '\\text{SNR}_{\\text{pre,AM}} = \\frac{A_c^2(1+k_a^2 P_m)}{2 N_0 B_T}'
+            : activeScheme === 'dsb'
+            ? '\\text{SNR}_{\\text{pre,DSB}} = \\frac{A_c^2 P_m}{2 N_0 B_T}'
+            : '\\text{SNR}_{\\text{pre,SSB}} = \\frac{A_c^2 P_m}{4 N_0 B_T}',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
           { label: 'Noisy IF r(t)', role: 'carrier', samples: data.chain.rxSignal },
@@ -340,8 +352,10 @@ export function NoiseInAmDsbSsbPage() {
         ).toFixed(2)} dB.`,
         formulaTex:
           activeScheme === 'am'
-            ? '\\text{SNR}_{o,\\text{AM}} = \\frac{\\mu^2 \\overline{m_n^2}}{1 + \\mu^2 \\overline{m_n^2}}\\,\\gamma'
-            : '\\text{SNR}_{o,\\text{coh}} = \\gamma\\cos^2\\phi',
+            ? '\\text{SNR}_{\\text{post,AM}} = \\frac{A_c^2 k_a^2 P_m}{2 N_0 W},\\quad F = \\frac{k_a^2 P_m}{1 + k_a^2 P_m}'
+            : activeScheme === 'dsb'
+            ? '\\text{SNR}_{\\text{post,DSB}} = \\frac{A_c^2 P_m}{2 N_0 W}\\cos^2\\phi,\\quad F = 1'
+            : '\\text{SNR}_{\\text{post,SSB}} = \\frac{A_c^2 P_m}{4 N_0 W}\\cos^2\\phi,\\quad F = 1',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
           { label: 'Recovered m̂(t)', role: 'recovered', samples: data.activeRecovered },
@@ -401,16 +415,16 @@ export function NoiseInAmDsbSsbPage() {
   const readouts: ReadoutItem[] = [
     {
       id: 'am-fom',
-      label: 'AM Figure of Merit (Tone)',
+      label: 'AM Figure of Merit F = SNR_post / SNR_ref',
       measured: `${(10 * Math.log10(data.amFoM)).toFixed(2)} dB`,
       formula: `${(10 * Math.log10((amModIndexMu * amModIndexMu) / (2 + amModIndexMu * amModIndexMu))).toFixed(2)}`,
       unit: `(${data.amFoM.toFixed(3)}×)`,
-      definition: 'Carrier power penalty; max tone FoM = 1/3 (−4.77 dB) at μ = 1',
+      definition: 'ka²Pm / (1 + ka²Pm); max tone F = 1/3 (−4.77 dB) at μ = 1 (DSB/SSB F = 1)',
       matchesFormula: sourceKind === 'sinusoid',
     },
     {
       id: 'if-pre-snr',
-      label: 'Pre-Detection IF SNR',
+      label: 'Pre-Detection SNR_pre (at IF BPF BT)',
       measured: data.ifPreMeasuredSnrDb.toFixed(2),
       formula: data.ifPreTheorySnrDb.toFixed(2),
       unit: 'dB',
@@ -419,7 +433,7 @@ export function NoiseInAmDsbSsbPage() {
     },
     {
       id: 'am-snr',
-      label: 'AM Envelope Output SNR',
+      label: 'AM Post-Detection SNR_post (at W)',
       measured: data.amMeasuredSnrDb.toFixed(2),
       formula: data.amTheorySnrDb.toFixed(2),
       unit: 'dB',
@@ -429,11 +443,11 @@ export function NoiseInAmDsbSsbPage() {
     },
     {
       id: 'dsb-snr',
-      label: 'DSB-SC / SSB Output SNR',
+      label: 'DSB-SC / SSB SNR_post (at W)',
       measured: `${data.dsbMeasuredSnrDb.toFixed(1)} / ${data.ssbMeasuredSnrDb.toFixed(1)}`,
-      formula: data.dsbTheorySnrDb.toFixed(2),
+      formula: `${data.dsbTheorySnrDb.toFixed(1)} / ${data.ssbTheorySnrDb.toFixed(1)}`,
       unit: 'dB',
-      definition: `Coherent (cos²φ loss = ${data.phaseErrorLossDb.toFixed(1)} dB at φ = ${loPhaseErrorDeg}°)`,
+      definition: `Coherent F = 1 (cos²φ loss = ${data.phaseErrorLossDb.toFixed(1)} dB at φ = ${loPhaseErrorDeg}°)`,
       matchesFormula: Math.abs(data.dsbMeasuredSnrDb - data.dsbTheorySnrDb) < 2.2,
     },
   ];
@@ -456,8 +470,14 @@ export function NoiseInAmDsbSsbPage() {
       title="Noise in AM, DSB-SC and SSB"
       note="Compare equal-power TX schemes stage by stage from RF bandpass noise (nc, nq) through pre-detection IF SNR and diode/synchronous detection. Tune IF bandwidth, LO phase offset φ, μ, or sweep γ to watch carrier power waste, cos²φ loss, and AM threshold breakdown."
       formulas={[
-        { label: 'Coherent & Ref', tex: '\\gamma = \\frac{P_T}{N_0 W},\\quad \\text{SNR}_{\\text{DSB/SSB}} = \\gamma\\cos^2\\phi' },
-        { label: 'AM Tone FoM', tex: '\\text{FoM}_{\\text{AM}} = \\frac{\\mu^2}{2 + \\mu^2},\\quad \\text{SNR}_{\\text{pre,IF}} = \\frac{P_T}{N_0 B_T}' },
+        {
+          label: 'Pre & Post SNR',
+          tex: '\\text{SNR}_{\\text{pre}}\\;(B_T),\\quad \\text{SNR}_{\\text{post}}\\;(W),\\quad F = \\frac{\\text{SNR}_{\\text{post}}}{\\text{SNR}_{\\text{ref}}}',
+        },
+        {
+          label: 'AM vs DSB / SSB',
+          tex: 'F_{\\text{AM}} = \\frac{k_a^2 P_m}{1 + k_a^2 P_m} = \\frac{\\mu^2}{2+\\mu^2},\\quad F_{\\text{DSB}} = F_{\\text{SSB}} = 1',
+        },
       ]}
       visualsAndControls={
         <div className="space-y-6">
@@ -534,6 +554,31 @@ export function NoiseInAmDsbSsbPage() {
                         }`}
                       >
                         {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-xs text-[var(--text-secondary)]">Reference Basis (F = SNR_post / SNR_ref)</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'equal-pt', label: 'Equal TX Power PT' },
+                        { id: 'equal-ac', label: 'Same Carrier Ac' },
+                      ] as const
+                    ).map((pm) => (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => setPowerMode(pm.id)}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                          powerMode === pm.id
+                            ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                        }`}
+                      >
+                        {pm.label}
                       </button>
                     ))}
                   </div>
@@ -652,12 +697,23 @@ export function NoiseInAmDsbSsbPage() {
                 yRange={[-14, 38]}
                 series={[
                   {
-                    label: 'Theory DSB/SSB (φ=0°)',
+                    label: powerMode === 'equal-pt' ? 'Theory DSB/SSB (F=1)' : 'Theory DSB (Ac)',
                     role: 'theory',
                     x: data.sweepInputSnrDb,
                     y: data.sweepTheoryRefDb,
                     dashed: true,
                   },
+                  ...(powerMode === 'equal-ac'
+                    ? [
+                        {
+                          label: 'Theory SSB (Ac/2)',
+                          role: 'recovered' as const,
+                          x: data.sweepInputSnrDb,
+                          y: data.sweepTheoryRefDb.map((v) => v - 3.0103),
+                          dashed: true,
+                        },
+                      ]
+                    : []),
                   ...(Math.abs(loPhaseErrorDeg) > 0
                     ? [
                         {

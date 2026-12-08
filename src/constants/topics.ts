@@ -252,6 +252,47 @@ export const TOPIC_GROUPS: TopicGroup[] = [
     ],
   },
   {
+    id: 'real-life-systems',
+    label: 'Real-life communication systems',
+    topics: [
+      {
+        id: 'sys-am-broadcast',
+        title: 'AM Radio Broadcast',
+        groupId: 'real-life-systems',
+        summary: 'Complete 16-stage medium-wave AM broadcast chain from studio audio to envelope recovery.',
+        built: true,
+      },
+      {
+        id: 'sys-fm-broadcast-stereo',
+        title: 'FM Radio Broadcast and Stereo',
+        groupId: 'real-life-systems',
+        summary: 'Complete 17-stage VHF FM stereo multiplex chain with pre/de-emphasis, limiter, and 19/38 kHz decoding.',
+        built: true,
+      },
+      {
+        id: 'sys-analog-tv',
+        title: 'Analog Television Broadcast',
+        groupId: 'real-life-systems',
+        summary: 'Complete 15-stage VSB-AM video and FM intercarrier sound broadcast chain with snow, ghosting, and Nyquist IF shaping.',
+        built: true,
+      },
+      {
+        id: 'sys-hf-ssb',
+        title: 'HF Voice Radio (SSB)',
+        groupId: 'real-life-systems',
+        summary: 'Complete 13-stage 3–30 MHz SSB voice transceiver with Filter/Phasing methods, PA IMD, sky-wave fading, crystal IF, and BFO.',
+        built: true,
+      },
+      {
+        id: 'sys-topic-map',
+        title: 'Where Every Topic Is Used',
+        groupId: 'real-life-systems',
+        summary: 'Dynamic cross-system syllabus index connecting all 27 course topics and 61 hardware stages across AM, FM, TV, and HF SSB.',
+        built: true,
+      },
+    ],
+  },
+  {
     id: 'real-signals',
     label: 'Real signals',
     topics: [
@@ -259,7 +300,7 @@ export const TOPIC_GROUPS: TopicGroup[] = [
         id: 'rtl-sdr',
         title: 'RTL-SDR',
         groupId: 'real-signals',
-        summary: 'Receive-only live hardware or recorded RF captures with spectrum and analog demodulation.',
+        summary: 'Receive-only live RTL2832U hardware (WebUSB & local bridge) and synthetic SDR lab with 9-stage DSP inspection.',
         built: true,
       },
     ],

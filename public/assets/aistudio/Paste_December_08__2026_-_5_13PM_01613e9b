@@ -1,0 +1,1451 @@
+MASTER IMPROVEMENT PROMPT
+
+ADVANCED FOURIER SERIES, FOURIER TRANSFORM, EULER'S IDENTITY AND COMPLEX EXPONENTIAL VISUALIZATION
+
+Act as a senior Engineering Mathematics professor, Signals and Systems instructor, DSP engineer, and scientific visualization developer.
+
+You are modifying my EXISTING Communication System Simulator for ECEG-3174 at Addis Ababa University.
+
+Your task is to upgrade the existing:
+
+Fourier Series module.
+
+Fourier Transform and Bandwidth module.
+
+Add a new, highly interactive Euler's Identity and Complex Exponential Visualization Laboratory.
+
+This is an extension of my existing application, NOT a new simulator.
+
+The purpose is to help students understand signals mathematically and visually, from elementary signals and Fourier decomposition to complex exponentials, spectral analysis, modulation, and communication engineering applications.
+
+The application must remain educational, mathematically rigorous, interactive, and visually organized.
+
+PART 1 — INSPECT AND PRESERVE THE EXISTING APPLICATION
+
+Before implementation:
+
+Inspect the complete Fourier Series page.
+
+Inspect the complete Fourier Transform and Bandwidth page.
+
+Inspect existing signal-generation functions.
+
+Inspect Fourier-series coefficient calculations.
+
+Inspect Fourier-transform calculations.
+
+Inspect FFT implementations.
+
+Inspect magnitude and phase plotting.
+
+Inspect bandwidth definitions.
+
+Inspect the existing harmonic synthesis animation.
+
+Inspect marker, PNG export, and What to Notice components.
+
+Inspect existing controls and state-management architecture.
+
+Read /docs/STATE.md.
+
+STRICT RULES:
+
+Do not rebuild the entire simulator.
+
+Do not create duplicate Fourier pages.
+
+Do not remove existing working features.
+
+Do not unnecessarily change the sidebar.
+
+Preserve the existing visual style.
+
+Preserve the current plot components.
+
+Preserve the signal-selection architecture.
+
+Reuse working mathematical functions where correct.
+
+Correct inaccurate mathematical functions where necessary.
+
+Keep the responsive desktop layout.
+
+Avoid adding excessive cards or unnecessary decoration.
+
+The existing application already has good layouts and interactions. Improve them rather than replacing them.
+
+Keep the existing general layout:
+
+Explanation and equations.
+
+Signal gallery and controls.
+
+Time-domain visualization.
+
+Frequency-domain visualization.
+
+Phase spectrum.
+
+Additional analysis plots.
+
+What to Notice section.
+
+The user should experience an improved version of the existing pages.
+
+PART 2 — FOURIER SERIES: IMPROVED SIGNAL GALLERY
+
+The current Fourier Series module already provides:
+
+Square wave.
+
+Triangle wave.
+
+Pulse train.
+
+Harmonic count.
+
+Fundamental frequency.
+
+Signal amplitude.
+
+Partial sum versus ideal waveform.
+
+Gibbs phenomenon visualization.
+
+Magnitude spectrum.
+
+Phase spectrum.
+
+Harmonic power and Parseval analysis.
+
+Preserve all these features.
+
+Improve the signal gallery by dividing it into two categories.
+
+A. CORE TEXTBOOK SIGNALS
+
+These should be visible by default:
+
+DC signal.
+
+Sinusoidal signal.
+
+Cosine signal.
+
+Square wave.
+
+Triangle wave.
+
+Sawtooth wave.
+
+Periodic rectangular pulse train.
+
+Half-wave rectified sine.
+
+Full-wave rectified sine.
+
+Use recognizable signal names and small waveform previews.
+
+Use the existing square, triangle, and pulse-train models wherever possible.
+
+B. ADDITIONAL SIGNALS — OPTIONAL
+
+Add a collapsible section called:
+
+MORE SIGNAL TYPES
+
+Include:
+
+PWM waveform.
+
+Trapezoidal waveform.
+
+Symmetrical pulse train.
+
+Asymmetrical pulse train.
+
+Clipped sinusoid.
+
+Bipolar rectangular waveform.
+
+Unipolar rectangular waveform.
+
+Ideal periodic impulse train, clearly marked as a mathematical idealization.
+
+User-defined periodic waveform through configurable harmonic components.
+
+Do not overwhelm the main gallery with advanced signals.
+
+Users should be able to expand the additional section only when needed.
+
+PART 3 — FOURIER SERIES GENERATION CONTROLS
+
+Improve the existing controls.
+
+Provide:
+
+Signal type.
+
+Fundamental frequency f0.
+
+Period T0.
+
+Peak amplitude.
+
+DC offset.
+
+Phase offset.
+
+Duty cycle where applicable.
+
+Pulse width.
+
+Pulse position.
+
+Symmetry selection.
+
+Maximum harmonic order.
+
+Number of retained nonzero harmonic terms.
+
+Animation speed.
+
+Make the distinction between maximum harmonic order and number of nonzero harmonics explicit.
+
+For example, a square wave may contain only odd harmonic orders. Do not label eight retained nonzero terms as maximum harmonic order eight if the actual highest order is fifteen.
+
+Every control must regenerate the underlying signal and all dependent plots.
+
+PART 4 — FOURIER SERIES MATHEMATICAL ANALYSIS
+
+Preserve the current complex Fourier-series representation:
+
+x(t) = Σ cn exp(j2πnf0t)
+
+Fourier coefficients:
+
+cn = (1/T0) ∫ over one period x(t) exp(-j2πnf0t) dt
+
+Also provide an optional trigonometric representation:
+
+x(t) = a0 + Σ[an cos(nω0t) + bn sin(nω0t)]
+
+Allow switching between:
+
+Complex exponential Fourier series.
+
+Trigonometric Fourier series.
+
+Display the coefficients numerically.
+
+For every selected signal, show:
+
+DC coefficient.
+
+Harmonic order.
+
+Frequency.
+
+Real part of cn.
+
+Imaginary part of cn.
+
+Magnitude of cn.
+
+Phase of cn.
+
+Contribution to average power.
+
+Use correct frequency and amplitude conventions.
+
+For real-valued signals:
+
+c(-n) = conjugate(cn)
+
+Show the conjugate symmetry in the two-sided spectrum.
+
+When showing only positive-frequency harmonics, correctly distinguish the one-sided sinusoidal amplitude from the complex Fourier coefficient magnitude.
+
+Do not confuse the two.
+
+PART 5 — HARMONIC SYNTHESIS AND GIBBS PHENOMENON
+
+Improve the existing harmonic synthesis experience.
+
+For the selected waveform, show:
+
+Original ideal waveform.
+
+First harmonic.
+
+First two retained terms.
+
+First several retained terms.
+
+Final partial sum.
+
+Difference between ideal and synthesized waveform.
+
+Add options:
+
+Animate harmonic addition.
+
+Step forward one harmonic.
+
+Step backward one harmonic.
+
+Play.
+
+Pause.
+
+Reset.
+
+The student should be able to observe how the shape develops as harmonics are added.
+
+For square-wave and other discontinuous signals, provide an interactive Gibbs phenomenon investigation.
+
+Display:
+
+Zoom near the discontinuity.
+
+Peak overshoot.
+
+Undershoot.
+
+Selected harmonic order.
+
+Error between ideal and synthesized signal.
+
+Calculate overshoot from the current partial sum.
+
+Do not hardcode a fixed overshoot percentage for every N.
+
+Explain that Gibbs overshoot approaches approximately 8.95% of the jump for large harmonic order; it does not disappear merely by increasing the number of harmonics.
+
+PART 6 — PARSEVAL'S THEOREM AND HARMONIC POWER
+
+Preserve and improve the current power analysis.
+
+For complex Fourier-series coefficients, show:
+
+P = Σ |cn|²
+
+Compare:
+
+Time-domain average power.
+
+Frequency-domain harmonic power.
+
+Power captured by retained harmonics.
+
+Power remaining in the truncated tail.
+
+Make the calculations update with harmonic count.
+
+Show:
+
+DC power.
+
+Fundamental power.
+
+Individual harmonic powers.
+
+Total retained power.
+
+Remaining harmonic power.
+
+Percentage of power captured.
+
+Include a numerical verification panel that compares the time-domain integral with the frequency-domain result.
+
+Display the numerical error.
+
+Do not show a perfect match if the finite numerical calculation produces an error.
+
+PART 7 — IMPROVE FOURIER TRANSFORM SIGNAL GALLERY
+
+The existing page already supports:
+
+Rectangular pulse.
+
+Triangular pulse.
+
+Gaussian pulse.
+
+Exponential pulse.
+
+Time shift.
+
+Time scaling.
+
+Modulation.
+
+Bandwidth definitions.
+
+Time-domain waveform.
+
+Continuous magnitude spectrum.
+
+Phase spectrum.
+
+Preserve these.
+
+Organize the signal gallery into two groups.
+
+A. CORE TEXTBOOK SIGNALS
+
+Visible by default:
+
+Unit impulse.
+
+Constant/DC signal.
+
+Cosine signal.
+
+Sine signal.
+
+Complex exponential.
+
+Rectangular pulse.
+
+Triangular pulse.
+
+Gaussian pulse.
+
+Causal decaying exponential.
+
+Sinc signal.
+
+Damped sinusoid.
+
+Time-shifted rectangular pulse.
+
+Each should have a small time-domain preview.
+
+B. ADDITIONAL SIGNALS — OPTIONAL
+
+Use a collapsible section:
+
+MORE SIGNAL TYPES
+
+Include:
+
+Unit step.
+
+Ramp signal.
+
+Signum function.
+
+Double pulse.
+
+Multiple rectangular pulses.
+
+Windowed sinusoid.
+
+Linear chirp.
+
+Raised-cosine pulse.
+
+Gaussian-modulated sinusoid.
+
+Sum of multiple signals.
+
+For unit step, impulse, and other generalized signals, explain when the Fourier transform must be interpreted using distributions rather than ordinary integrable functions.
+
+Clearly distinguish mathematical idealizations from finite-duration numerical approximations.
+
+PART 8 — SIGNAL-SPECIFIC PARAMETERS
+
+When the student selects a signal, dynamically display only relevant controls.
+
+Examples:
+
+RECTANGULAR PULSE
+
+Amplitude A.
+
+Pulse duration τ.
+
+Time shift t0.
+
+Pulse polarity.
+
+TRIANGULAR PULSE
+
+Amplitude.
+
+Width.
+
+Center position.
+
+Symmetry.
+
+GAUSSIAN PULSE
+
+Peak amplitude.
+
+Time spread.
+
+Center position.
+
+EXPONENTIAL SIGNAL
+
+Amplitude.
+
+Time constant τ.
+
+Causal or anti-causal selection, where implemented.
+
+SINC SIGNAL
+
+Amplitude.
+
+Main-lobe width.
+
+Time scaling.
+
+Time shift.
+
+DAMPED SINUSOID
+
+Amplitude.
+
+Damping coefficient.
+
+Carrier frequency.
+
+Phase.
+
+CHIRP
+
+Initial frequency.
+
+Final frequency.
+
+Duration.
+
+Initial phase.
+
+Every relevant control must change the actual signal and its transform.
+
+PART 9 — FOURIER TRANSFORM EQUATIONS AND PROPERTY DEMONSTRATIONS
+
+Preserve the Fourier transform convention used by the current application:
+
+X(f) = ∫ x(t) exp(-j2πft) dt
+
+Make sure all equations and plots use consistent frequency conventions in hertz.
+
+Implement and demonstrate the following properties:
+
+1. Time shifting
+
+x(t - t0) ↔ X(f) exp(-j2πft0)
+
+Show that magnitude is unchanged while phase changes linearly with frequency.
+
+2. Time scaling
+
+x(at) ↔ (1/|a|)X(f/a)
+
+Show compression in time causing expansion in frequency and vice versa.
+
+3. Frequency shifting
+
+x(t) exp(j2πf0t) ↔ X(f - f0)
+
+Show movement of the spectrum.
+
+4. Modulation
+
+x(t) cos(2πfct) ↔ 1/2[X(f-fc)+X(f+fc)]
+
+Show two translated spectral copies.
+
+5. Differentiation
+
+dx(t)/dt ↔ j2πfX(f)
+
+Show how differentiation emphasizes high-frequency components.
+
+6. Integration
+
+Show the corresponding frequency-domain operation and explain the DC/singularity conditions.
+
+7. Convolution
+
+x(t) * h(t) ↔ X(f)H(f)
+
+Add an interactive example using two simple signals.
+
+8. Multiplication
+
+x(t)h(t) ↔ X(f) * H(f)
+
+Show the relationship between multiplication in time and convolution in frequency.
+
+9. Parseval's theorem
+
+Verify energy equivalence in time and frequency domains.
+
+Provide a separate demonstration for signals of finite energy.
+
+Do not mix Fourier-series average power and Fourier-transform finite-signal energy.
+
+Each property should have:
+
+A selectable property card.
+
+Input signal.
+
+Adjustable parameter.
+
+Output signal.
+
+Original and transformed spectra.
+
+Explanation of the result.
+
+PART 10 — CORRECT BANDWIDTH DEFINITIONS
+
+The current application already provides:
+
+3 dB half-power bandwidth.
+
+Null-to-null bandwidth.
+
+90% energy bandwidth.
+
+99% energy bandwidth.
+
+Preserve these controls but audit their calculations and labels carefully.
+
+Clearly distinguish:
+
+One-sided bandwidth.
+
+Full two-sided bandwidth.
+
+First-null frequency.
+
+Null-to-null main-lobe width.
+
+3 dB half-power bandwidth.
+
+90% energy bandwidth.
+
+99% energy bandwidth.
+
+IMPORTANT RECTANGULAR PULSE VALIDATION:
+
+For:
+
+x(t) = rect(t/τ)
+
+X(f) = τ sinc(fτ)
+
+The first positive-frequency zero occurs at:
+
+f = 1/τ
+
+For τ = 2 ms, the first positive zero is 500 Hz.
+
+The full main-lobe null-to-null width from -500 Hz to +500 Hz is 1000 Hz.
+
+Do not ambiguously call both values the same bandwidth.
+
+Display the measurement convention next to the numerical result.
+
+For energy bandwidth, define whether the displayed result is the one-sided B of the interval [-B, B] or the complete two-sided width 2B.
+
+For bandpass signals, correctly center the measurement around the carrier.
+
+PART 11 — IMPROVE MAGNITUDE AND PHASE SPECTRUM ANALYSIS
+
+Preserve the existing magnitude and phase plots.
+
+Add optional display modes:
+
+Linear magnitude.
+
+Normalized magnitude.
+
+Decibel magnitude.
+
+Real part of X(f).
+
+Imaginary part of X(f).
+
+Unwrapped phase.
+
+Wrapped phase.
+
+Two-sided spectrum.
+
+One-sided spectrum when mathematically appropriate.
+
+Allow the student to choose phase units:
+
+Degrees.
+
+Radians.
+
+Correctly handle zero or very small spectral magnitudes.
+
+Phase is undefined where the Fourier transform is exactly zero, and numerically unstable near spectral nulls.
+
+Do not draw misleading continuous phase values through those nulls.
+
+For real even signals, demonstrate the 0°/180° phase structure where appropriate.
+
+For shifted signals, demonstrate the linear phase term.
+
+Include useful markers:
+
+Spectral peak.
+
+First positive-frequency null.
+
+Negative-frequency null.
+
+Carrier frequency, when modulated.
+
+3 dB points.
+
+Selected energy-bandwidth limits.
+
+Preserve the existing PNG export and add CSV export for numerical signal and spectrum data if practical.
+
+PART 12 — NEW EULER'S IDENTITY AND COMPLEX EXPONENTIAL VISUALIZATION LAB
+
+Add a new integrated section titled:
+
+EULER'S IDENTITY AND COMPLEX EXPONENTIAL VISUALIZER
+
+Place it within the Fourier Transform and Bandwidth module as a dedicated expandable section or subtab.
+
+Link to it from the Hilbert Transform and Complex Envelope module without creating an unnecessary duplicate.
+
+The purpose is to demonstrate visually how complex exponentials represent sinusoidal signals and how their real and imaginary components relate to Fourier analysis and communication systems.
+
+This section must be genuinely interactive.
+
+It must not be a static diagram.
+
+PART 13 — 2D EULER IDENTITY / COMPLEX PLANE VISUALIZER
+
+Implement a fully interactive two-dimensional complex-plane visualization.
+
+Use the mathematical model:
+
+z(t) = A(t) exp(jφ(t))
+
+Real component:
+
+Re{z(t)} = A(t) cos(φ(t))
+
+Imaginary component:
+
+Im{z(t)} = A(t) sin(φ(t))
+
+Display:
+
+Real axis.
+
+Imaginary axis.
+
+Unit circle.
+
+Complex rotating vector.
+
+Angle θ.
+
+Vector magnitude.
+
+Real projection.
+
+Imaginary projection.
+
+Projection lines.
+
+Direction of rotation.
+
+Show the real and imaginary projections as synchronized time-domain plots.
+
+Provide the following modes.
+
+MODE A — CONSTANT AMPLITUDE ROTATION
+
+z(t) = A exp(j(2πft + φ0))
+
+Use constant vector magnitude and constant angular velocity.
+
+The student should see the circular path in the complex plane.
+
+The real projection produces a cosine waveform.
+
+The imaginary projection produces a sine waveform.
+
+MODE B — VARYING AMPLITUDE
+
+z(t) = A(t) exp(j(2πft + φ0))
+
+Allow the amplitude to change over time.
+
+Provide selectable amplitude envelopes:
+
+Constant.
+
+Sinusoidal envelope.
+
+Linear ramp.
+
+Exponential decay.
+
+Gaussian envelope.
+
+User-defined amplitude modulation.
+
+Show how the radius of the complex vector changes.
+
+Distinguish the unit complex exponential from the amplitude-scaled signal.
+
+MODE C — VARYING ANGULAR FREQUENCY
+
+z(t) = A exp(jφ(t))
+
+Let the instantaneous frequency change over time.
+
+Display:
+
+Constant-frequency rotation.
+
+Increasing frequency.
+
+Decreasing frequency.
+
+Linear chirp.
+
+Frequency modulation by a sinusoidal message.
+
+The magnitude remains constant when A is constant, but angular velocity changes.
+
+MODE D — VARYING PHASE
+
+Allow adjustment of:
+
+Initial phase.
+
+Constant phase offset.
+
+Phase modulation.
+
+Phase reversal.
+
+Negative frequency.
+
+Show how phase changes the starting angle or instantaneous angular position.
+
+MODE E — COMBINED AMPLITUDE AND PHASE VARIATION
+
+Demonstrate a complex signal with both variable magnitude and variable phase.
+
+Use this to introduce amplitude modulation and angle modulation.
+
+MODE F — MULTIPLE ROTATING PHASORS
+
+As an optional advanced experiment, allow the student to add two or more rotating complex vectors.
+
+Show their individual vectors and their vector sum.
+
+Connect this visualization to sinusoidal addition and Fourier synthesis.
+
+PART 14 — 2D VISUALIZER INTERACTIVE CONTROLS
+
+Provide:
+
+Amplitude A.
+
+Frequency f.
+
+Phase φ0.
+
+Time.
+
+Angular velocity.
+
+Amplitude-envelope selection.
+
+Envelope parameters.
+
+Direction of rotation.
+
+Animation speed.
+
+Number of cycles.
+
+Trail length.
+
+Controls:
+
+Play.
+
+Pause.
+
+Reset.
+
+Step forward.
+
+Step backward.
+
+Time slider.
+
+Show/hide projections.
+
+Show/hide vector.
+
+Show/hide unit circle.
+
+Show/hide trajectory.
+
+Show/hide angle arc.
+
+Numerical readouts:
+
+Re{z(t)}.
+
+Im{z(t)}.
+
+|z(t)|.
+
+arg(z(t)).
+
+Instantaneous angular frequency.
+
+Instantaneous frequency in Hz.
+
+All plots must remain synchronized.
+
+PART 15 — 3D EULER HELIX VISUALIZER
+
+Add a separate visualization:
+
+3D COMPLEX EXPONENTIAL HELIX
+
+The 3D visualization must represent:
+
+H(t) = (A(t)cosφ(t), A(t)sinφ(t), t)
+
+Define the axes clearly:
+
+X axis = Real component.
+
+Y axis = Imaginary component.
+
+Z axis = Time.
+
+For constant A and constant frequency, the complex exponential traces a helix.
+
+Create a genuine interactive 3D visualization.
+
+Do not use a static image.
+
+Prefer an existing 3D rendering library already installed in the project.
+
+If no suitable library exists, use an appropriate lightweight WebGL or Canvas-based solution without rebuilding the application architecture.
+
+3D MODES
+
+A. Constant amplitude and constant frequency
+
+Display a uniform-radius helix.
+
+B. Varying amplitude
+
+Show a helix with a changing radius.
+
+C. Varying frequency
+
+Show how the distance between successive turns changes.
+
+D. Varying phase
+
+Show the starting angular position and phase shift.
+
+E. Frequency chirp
+
+Show progressively changing helix pitch.
+
+F. Amplitude and frequency modulation
+
+Show the combination of radial and angular variation.
+
+3D CONTROLS
+
+Include:
+
+Amplitude.
+
+Frequency.
+
+Phase offset.
+
+Time interval.
+
+Number of cycles.
+
+Frequency variation.
+
+Amplitude envelope.
+
+Animation speed.
+
+Camera rotation.
+
+Zoom.
+
+Pan.
+
+Pause.
+
+Play.
+
+Reset camera.
+
+Reset parameters.
+
+Allow the student to rotate the helix freely.
+
+The camera must allow inspection from different viewing angles.
+
+3D PROJECTIONS
+
+Show three synchronized projections:
+
+XY projection: complex plane, showing the circular or changing-radius trajectory.
+
+XZ projection: real component versus time.
+
+YZ projection: imaginary component versus time.
+
+Add options to show or hide each projection.
+
+The projections must update with the 3D model.
+
+Explain why a three-dimensional helix is obtained by adding time as a third geometric coordinate to the two-dimensional complex plane.
+
+Do not suggest that a complex number is itself a three-dimensional physical object.
+
+PART 16 — CONNECT EULER'S IDENTITY TO COMMUNICATION SYSTEMS
+
+This section is especially important for my ECE communication systems course.
+
+Create an interactive connection between complex exponentials and analog modulation.
+
+Provide selectable examples.
+
+A. Unmodulated Carrier
+
+Represent a sinusoidal carrier as a rotating complex phasor.
+
+Show the relationship between its real component and the RF cosine wave.
+
+B. Conventional AM
+
+Show that amplitude modulation changes the complex envelope magnitude.
+
+Use:
+
+uAM(t) = Ac[1 + ka m(t)]
+
+Display the varying radius of the baseband complex envelope.
+
+Demonstrate overmodulation and explain the phase reversal when the signed envelope becomes negative.
+
+C. DSB-SC
+
+Show the suppressed-carrier complex envelope.
+
+Demonstrate phase reversal when the message changes sign.
+
+Explain why the envelope detector cannot recover DSB-SC correctly and why coherent detection is required.
+
+D. FM
+
+Show a constant-magnitude complex envelope with varying instantaneous angular velocity.
+
+Demonstrate the connection between the message signal and instantaneous frequency.
+
+E. PM
+
+Show a constant-magnitude complex envelope whose phase follows the message.
+
+Distinguish phase modulation from frequency modulation.
+
+F. I/Q AND HILBERT TRANSFORM
+
+Connect the real and imaginary components to:
+
+In-phase component I(t).
+
+Quadrature component Q(t).
+
+Complex baseband representation.
+
+Analytic signal.
+
+Hilbert transform.
+
+Sideband generation.
+
+Show how the I and Q components are combined to represent a complex envelope.
+
+Allow users to inspect the complex trajectory.
+
+G. FREQUENCY TRANSLATION
+
+Demonstrate:
+
+x(t)cos(2πfct)
+
+as two translated spectral copies.
+
+Show the relationship between a rotating carrier phasor and spectrum shifting.
+
+Connect this to AM and DSB-SC generation.
+
+PART 17 — FOURIER SERIES AND FOURIER TRANSFORM CONNECTION
+
+Add a concise interactive comparison:
+
+FOURIER SERIES versus FOURIER TRANSFORM.
+
+Show:
+
+Periodic signals have discrete harmonic spectra.
+
+Aperiodic finite-energy signals generally have continuous spectra.
+
+The harmonic spacing is f0 = 1/T0.
+
+Increasing the period decreases the harmonic spacing.
+
+The spectrum of a periodic pulse train consists of spectral lines under a frequency envelope related to the individual pulse transform.
+
+Create an experiment where the student adjusts the repetition period of a rectangular pulse train.
+
+Show:
+
+Time-domain pulse train.
+
+Discrete Fourier-series spectrum.
+
+Frequency-line spacing.
+
+Spectral envelope.
+
+Increasing pulse repetition period.
+
+Increasing line density.
+
+Explain the relationship between the Fourier-series coefficients and the Fourier transform of one pulse.
+
+Keep this comparison mathematically consistent.
+
+Do not display a periodic signal as an ordinary continuous spectrum without explaining the distribution or line-spectrum interpretation.
+
+PART 18 — FFT AND NUMERICAL IMPLEMENTATION
+
+Where the application uses sampled signals and numerical FFT calculations, show:
+
+Sampling frequency.
+
+Number of samples.
+
+Observation duration.
+
+Frequency-bin spacing.
+
+Nyquist frequency.
+
+Window selection.
+
+Spectral leakage.
+
+Provide selectable FFT windows:
+
+Rectangular.
+
+Hann.
+
+Hamming.
+
+Blackman.
+
+Distinguish an analytical Fourier transform from a numerical FFT estimate.
+
+Where an analytical result is known, display the theoretical transform alongside the numerical FFT approximation.
+
+Explain why small numerical differences can arise from:
+
+Finite observation duration.
+
+Sampling.
+
+Windowing.
+
+Frequency resolution.
+
+Numerical approximation.
+
+Ensure amplitude and power normalization is correct.
+
+Do not label arbitrary FFT bin magnitudes as calibrated physical power.
+
+PART 19 — INTERFACE AND USER EXPERIENCE
+
+Preserve the existing visual style seen in my screenshots.
+
+Maintain:
+
+Existing left sidebar.
+
+Existing title and explanation cards.
+
+Signal gallery and control panel.
+
+Time-domain plot.
+
+Magnitude spectrum.
+
+Phase spectrum.
+
+What to Notice section.
+
+Marker tool.
+
+PNG export.
+
+Improve the layout only where required.
+
+The Euler visualizer should appear as a dedicated expandable section with its own subviews:
+
+2D Complex Plane.
+
+3D Helix.
+
+Communication Applications.
+
+Keep the 3D view large enough to be readable.
+
+Do not overload the page with all signals and all plots simultaneously.
+
+Use expandable advanced options.
+
+Add sensible default presets and reset controls.
+
+Make sure the interface is responsive.
+
+PART 20 — AUTOMATIC MATHEMATICAL EXPLANATIONS
+
+Improve the existing What to Notice area.
+
+Its explanations must update according to the current user parameters.
+
+Examples:
+
+Why increasing harmonic order improves the square-wave approximation.
+
+Why Gibbs oscillation does not disappear completely.
+
+Why the spectrum of a narrow pulse is wider.
+
+Why time shifting changes phase but not magnitude.
+
+Why time compression expands frequency.
+
+Why a centered real-even signal has a real, even transform.
+
+Why a time shift generates a linear phase spectrum.
+
+Why an Euler phasor has constant magnitude under pure phase rotation.
+
+Why amplitude variation changes its radius.
+
+Why frequency variation changes angular velocity.
+
+Why the complex exponential produces a helix when time is added as the third coordinate.
+
+Why AM changes envelope magnitude while ideal FM maintains constant envelope.
+
+Why I/Q components represent the real and imaginary parts of a complex baseband signal.
+
+Use parameter-dependent explanations.
+
+Do not display fixed observations that contradict the current simulation.
+
+PART 21 — VALIDATION AND TESTING
+
+Verify the following.
+
+FOURIER SERIES:
+
+Correct coefficients for square waves.
+
+Correct coefficients for triangle waves.
+
+Correct coefficients for sawtooth waves.
+
+Correct pulse-train spectrum.
+
+Correct DC coefficient.
+
+Correct harmonic order.
+
+Correct phase spectrum.
+
+Correct Parseval calculation.
+
+Correct partial-sum synthesis.
+
+Correct Gibbs behavior.
+
+FOURIER TRANSFORM:
+
+Correct rectangular pulse transform.
+
+Correct triangular pulse transform.
+
+Correct Gaussian transform.
+
+Correct exponential transform.
+
+Correct sinc transform.
+
+Correct shifted-signal phase.
+
+Correct scaling property.
+
+Correct modulation property.
+
+Correct bandwidth definitions.
+
+Correct 3 dB points.
+
+Correct energy-bandwidth integration.
+
+EULER VISUALIZER:
+
+Real projection matches A(t)cosφ(t).
+
+Imaginary projection matches A(t)sinφ(t).
+
+Complex magnitude matches A(t).
+
+Phase matches φ(t).
+
+Constant-amplitude rotation produces a circle.
+
+Variable amplitude changes radius.
+
+Frequency variation changes angular velocity.
+
+Negative frequency reverses rotation.
+
+3D helix agrees with the two-dimensional complex trajectory.
+
+All 2D projections match the corresponding 3D coordinates.
+
+AM, FM, and PM examples produce mathematically appropriate trajectories.
+
+Run tests over several parameter values, not just default settings.
+
+Do not display a passed status for untested calculations.
+
+PART 22 — FINAL PROJECT UPDATE
+
+After implementation:
+
+Ensure the project builds successfully.
+
+Check all existing pages still work.
+
+Check that all charts update correctly.
+
+Check animation performance.
+
+Check 3D visualization performance.
+
+Check mobile and desktop layouts.
+
+Update /docs/STATE.md.
+
+Preserve previous project history.
+
+Create an implementation report identifying:
+
+Features preserved.
+
+New signals added.
+
+Mathematical corrections made.
+
+Fourier-series improvements.
+
+Fourier-transform improvements.
+
+Euler's 2D visualizer.
+
+Euler's 3D helix.
+
+Communication-system connections.
+
+Tests performed.
+
+Remaining limitations.
+
+FINAL ACCEPTANCE REQUIREMENTS
+
+The improved application must:
+
+Preserve the existing Fourier Series module.
+
+Preserve the existing Fourier Transform module.
+
+Use familiar textbook signals as the default gallery.
+
+Provide other signals as optional additional content.
+
+Correctly calculate Fourier coefficients and transforms.
+
+Explain and demonstrate Fourier properties interactively.
+
+Preserve the existing harmonic synthesis and Gibbs visualizations.
+
+Preserve and validate Parseval's theorem.
+
+Clearly distinguish bandwidth definitions.
+
+Include a working 2D Euler complex-plane visualization.
+
+Include constant and varying amplitude modes.
+
+Include varying frequency and phase modes.
+
+Include a working interactive 3D Euler helix.
+
+Include synchronized XY, XZ, and YZ projections.
+
+Connect Euler's identity to AM, FM, PM, I/Q, and complex envelopes.
+
+Connect Fourier series and Fourier transforms.
+
+Keep all plots synchronized with the actual mathematical calculations.
+
+Preserve the existing application and unrelated pages.
+
+Do not simply create attractive diagrams.
+
+The mathematical models, animations, numerical readouts, and plots must all use the same underlying signal and update together.
+
+IMPLEMENT THE ACTUAL IMPROVEMENTS IN THE EXISTING APPLICATION.

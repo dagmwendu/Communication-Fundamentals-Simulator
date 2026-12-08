@@ -1,1072 +1,410 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pause, Play, RotateCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
+import type { AmSourceKind } from '../../engine/amplitudeModulation';
 import {
-  computeStageSpectrum,
-  evaluateDsbScChain,
-  type AmSourceKind,
-  type DsbModulatorType,
-} from '../../engine/amplitudeModulation';
+  DEFAULT_DSB_LAB_PARAMS,
+  evaluateDsbScLab,
+  type DsbLabParams,
+} from '../../engine/dsbScLab';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { PageTemplate, type ReadoutItem } from '../PageTemplate';
-import {
-  OriginalVsRecoveredPlot,
-  PhasorPlot,
-  PolarPlot,
-  SpectrumPlot,
-  TheoryCurvePlot,
-  TimePlot,
-} from '../plots';
-import { BlockFlowExplorer, type BlockFlowNode } from './BlockFlowExplorer';
 import { SignalSourceCard } from './SignalSourceCard';
+import { DsbChannelSection } from './dsb/DsbChannelSection';
+import { DsbComparisonSection } from './dsb/DsbComparisonSection';
+import { DsbDemodulationLab } from './dsb/DsbDemodulationLab';
+import { DsbGenerationLab } from './dsb/DsbGenerationLab';
+import { DsbIntroSection } from './dsb/DsbIntroSection';
+import { buildDsbNodeCatalog } from './dsb/dsbTypes';
 import { useChainAudio } from './useChainAudio';
 
-const RF_BAND_OPTIONS = [
-  { label: '1 MHz (AM)', freqHz: 1e6 },
-  { label: '10 MHz (SW)', freqHz: 10e6 },
-  { label: '100 MHz (VHF)', freqHz: 100e6 },
-];
+type SectionFilter = 'all' | 'a' | 'b' | 'c' | 'd' | 'e';
 
-const PHASE_ERROR_TABLE = [
-  { phi: '0°', cosPhi: '1.000', loss: '0 dB' },
-  { phi: '20°', cosPhi: '0.940', loss: '−0.54 dB' },
-  { phi: '60°', cosPhi: '0.500', loss: '−6.0 dB' },
-  { phi: '90°', cosPhi: '0.000', loss: 'Quadrature null' },
+const SECTION_TABS: Array<{ id: SectionFilter; label: string }> = [
+  { id: 'all', label: 'All Sections (A–E)' },
+  { id: 'a', label: 'A · Intro' },
+  { id: 'b', label: 'B · Generation' },
+  { id: 'c', label: 'C · Channel & Rx BPF' },
+  { id: 'd', label: 'D · Demodulation' },
+  { id: 'e', label: 'E · Analysis & Failure' },
 ];
 
 export function DsbScPage() {
   const resetCounter = useSimulatorStore((s) => s.resetCounter);
   const linkChannelSync = useSimulatorStore((s) => s.linkChannelSync);
 
-  const [modulatorType, setModulatorType] = useState<DsbModulatorType>('balanced');
-  const [balanceImbalancePct, setBalanceImbalancePct] = useState(0);
-  const [squaringPhaseInvert, setSquaringPhaseInvert] = useState(false);
-  const [sourceKind, setSourceKind] = useState<AmSourceKind>('sinusoid');
-  const [messageFreqHz, setMessageFreqHz] = useState(140);
-  const [messageAmpV, setMessageAmpV] = useState(1.0);
-  const [carrierAmpV, setCarrierAmpV] = useState(1.5);
-  const [carrierHz, setCarrierHz] = useState(3500);
-  const [phaseErrorDeg, setPhaseErrorDeg] = useState(0);
-  const [freqOffsetHz, setFreqOffsetHz] = useState(0);
-  const [oscPpm, setOscPpm] = useState(10);
-  const [rfBandIdx, setRfBandIdx] = useState(1);
-  const [attenuationDb, setAttenuationDb] = useState(() => linkChannelSync?.attenuationDb ?? 2.0);
-  const [noiseRmsV, setNoiseRmsV] = useState(() => linkChannelSync?.noiseRmsV ?? 0.03);
-  const [recoveryMode, setRecoveryMode] = useState<'both' | 'costas' | 'squaring'>('both');
-  const [lockAnimating, setLockAnimating] = useState(false);
-  const [lockProgress, setLockProgress] = useState(1.0);
+  const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
+  const [params, setParams] = useState<DsbLabParams>(() => ({
+    ...DEFAULT_DSB_LAB_PARAMS,
+    attenuationDb: linkChannelSync?.attenuationDb ?? DEFAULT_DSB_LAB_PARAMS.attenuationDb,
+    noiseRmsV: linkChannelSync?.noiseRmsV ?? DEFAULT_DSB_LAB_PARAMS.noiseRmsV,
+  }));
   const [customAudio, setCustomAudio] = useState<{
     samples: Float32Array;
     sampleRate: number;
     name: string;
   } | null>(null);
 
-  const handleReset = () => {
-    setModulatorType('balanced');
-    setBalanceImbalancePct(0);
-    setSquaringPhaseInvert(false);
-    setSourceKind('sinusoid');
-    setMessageFreqHz(140);
-    setMessageAmpV(1.0);
-    setCarrierAmpV(1.5);
-    setCarrierHz(3500);
-    setPhaseErrorDeg(0);
-    setFreqOffsetHz(0);
-    setOscPpm(10);
-    setRfBandIdx(1);
-    setAttenuationDb(2.0);
-    setNoiseRmsV(0.03);
-    setRecoveryMode('both');
-    setLockAnimating(false);
-    setLockProgress(1.0);
-  };
+  const updateParams = useCallback((patch: Partial<DsbLabParams>) => {
+    setParams((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleReset = useCallback(() => {
+    setParams({ ...DEFAULT_DSB_LAB_PARAMS });
+    setSectionFilter('all');
+  }, []);
 
   useEffect(() => {
     if (resetCounter > 0) handleReset();
-  }, [resetCounter]);
+  }, [resetCounter, handleReset]);
 
   useEffect(() => {
     if (!linkChannelSync) return;
-    setAttenuationDb(linkChannelSync.attenuationDb);
-    setNoiseRmsV(linkChannelSync.noiseRmsV);
+    setParams((prev) => ({
+      ...prev,
+      attenuationDb: linkChannelSync.attenuationDb,
+      noiseRmsV: linkChannelSync.noiseRmsV,
+    }));
   }, [linkChannelSync]);
 
-  useEffect(() => {
-    if (!lockAnimating) return;
-    const id = window.setInterval(() => {
-      setLockProgress((prev) => {
-        const next = prev + 0.035;
-        if (next >= 1) {
-          setLockAnimating(false);
-          return 1;
-        }
-        return next;
-      });
-    }, 55);
-    return () => window.clearInterval(id);
-  }, [lockAnimating]);
-
-  const rfCenterHz = RF_BAND_OPTIONS[rfBandIdx].freqHz;
-  const oscDriftHz = rfCenterHz * oscPpm * 1e-6;
-
-  const simData = useMemo(() => {
-    return evaluateDsbScChain({
-      sourceKind,
-      messageFreqHz,
-      messageAmpV,
-      carrierAmpV,
-      carrierHz,
-      phaseErrorDeg,
-      freqOffsetHz,
-      attenuationDb,
-      noiseRmsV,
-      modulatorType,
-      balanceImbalancePct,
-      squaringPhaseInvert,
+  const effectiveParams: DsbLabParams = useMemo(
+    () => ({
+      ...params,
       customAudioSamples: customAudio?.samples ?? null,
-    });
-  }, [
-    sourceKind,
-    messageFreqHz,
-    messageAmpV,
-    carrierAmpV,
-    carrierHz,
-    phaseErrorDeg,
-    freqOffsetHz,
-    attenuationDb,
-    noiseRmsV,
-    modulatorType,
-    balanceImbalancePct,
-    squaringPhaseInvert,
-    customAudio,
-  ]);
+      customAudioSampleRateHz: customAudio?.sampleRate,
+    }),
+    [params, customAudio],
+  );
+
+  const lab = useMemo(() => evaluateDsbScLab(effectiveParams), [effectiveParams]);
+  const nodeCatalog = useMemo(() => buildDsbNodeCatalog(lab, effectiveParams), [lab, effectiveParams]);
+
+  // Wire audio monitor to active demodulator real LO phase & frequency behavior
+  const audioPhaseErrorDeg =
+    params.demodMethod === 'coherent'
+      ? params.loPhaseErrorDeg - params.channelPhaseDisturbDeg
+      : params.demodMethod === 'squaring'
+      ? params.divideByTwoPhaseInvert
+        ? 180
+        : lab.squaringLoop.status === 'failed'
+        ? 90
+        : 0
+      : lab.costasLoop.is180Inverted
+      ? 180
+      : lab.costasLoop.lockStatus === 'unlocked'
+      ? 75
+      : lab.costasLoop.finalPhaseErrDeg;
+
+  const audioFreqOffsetHz =
+    params.demodMethod === 'coherent'
+      ? params.loFreqOffsetHz - params.channelFreqOffsetHz
+      : params.demodMethod === 'costas' && lab.costasLoop.lockStatus === 'unlocked'
+      ? lab.costasLoop.finalFreqErrHz
+      : 0;
 
   const { playingTarget, togglePlay } = useChainAudio({
-    sourceKind,
-    messageFreqHz,
-    messageAmpV,
-    attenuationDb,
-    noiseRmsV,
-    phaseErrorDeg,
-    freqOffsetHz,
+    sourceKind: params.sourceKind,
+    messageFreqHz: params.messageFreqHz,
+    messageAmpV: params.messageAmpV,
+    attenuationDb: params.attenuationDb,
+    noiseRmsV: params.noiseRmsV,
+    phaseErrorDeg: audioPhaseErrorDeg,
+    freqOffsetHz: audioFreqOffsetHz,
     customAudioBuffer: customAudio?.samples ?? null,
     customSampleRate: customAudio?.sampleRate,
   });
 
-  const phaseGeometry = useMemo(() => {
-    const anglesRad: number[] = [];
-    const radii: number[] = [];
-    for (let deg = 0; deg <= 360; deg += 4) {
-      const r = (deg * Math.PI) / 180;
-      anglesRad.push(r);
-      radii.push(Math.abs(Math.cos(r)));
-    }
-    const degAxis: number[] = [];
-    const cosCurve: number[] = [];
-    for (let d = 0; d <= 180; d += 5) {
-      degAxis.push(d);
-      cosCurve.push(Math.cos((d * Math.PI) / 180));
-    }
-    return { anglesRad, radii, degAxis, cosCurve };
-  }, []);
-
-  const lockCurves = useMemo(() => {
-    const count = Math.max(2, Math.round(lockProgress * simData.recoveryTimeMs.length));
-    const t = simData.recoveryTimeMs.slice(0, count);
-    const costas = simData.costasLoopPhaseErrDeg.slice(0, count);
-    const squaring = simData.squaringLoopPhaseErrDeg.slice(0, count);
-    const lastIdx = count - 1;
-    const activeErrDeg =
-      recoveryMode === 'squaring' ? squaring[lastIdx] : costas[lastIdx];
-    return { t, costas, squaring, activeErrDeg };
-  }, [lockProgress, simData, recoveryMode]);
-
-  const intermediateSpecs = useMemo(() => {
-    const sr = simData.sampleRateHz;
-    return {
-      carrierSpec: computeStageSpectrum(simData.carrierSamples, sr),
-      branchPlusSpec: computeStageSpectrum(simData.txBranchPlusSamples, sr),
-      preBpfRingSpec: computeStageSpectrum(simData.preBpfRingSamples, sr),
-      loSpec: computeStageSpectrum(simData.loSamples, sr),
-    };
-  }, [
-    simData.carrierSamples,
-    simData.txBranchPlusSamples,
-    simData.preBpfRingSamples,
-    simData.loSamples,
-    simData.sampleRateHz,
-  ]);
-
-  const msgStage = simData.stages[0];
-  const modStage = simData.stages.find((s) => s.id === 'dsb-mod') ?? simData.stages[1];
-  const chStage = simData.stages.find((s) => s.id === 'dsb-ch') ?? simData.stages[2];
-  const mixStage = simData.stages.find((s) => s.id === 'dsb-mix') ?? simData.stages[3];
-  const lpfStage = simData.stages.find((s) => s.id === 'dsb-lpf') ?? simData.stages[4];
-
-  const cosScale = Math.cos((phaseErrorDeg * Math.PI) / 180);
-  const rfSliceCount = Math.min(msgStage.timeAxisSec.length, Math.round(simData.sampleRateHz * 0.008));
-  const fullSliceCount = msgStage.timeAxisSec.length;
-
-  const blocks: BlockFlowNode[] = useMemo(() => {
-    const list: BlockFlowNode[] = [
-      {
-        id: 'dsb-inputs',
-        section: 'modulator',
-        diagramTitle: 'Block 1 · Sources',
-        diagramSymbol: 'm(t) & Ac cos',
-        outputWireLabel: 'm(t), c(t)',
-        blockTitle: 'Message Signal m(t) & Carrier Oscillator c(t)',
-        ioSummary: `Zero-mean ${msgStage.subtitle} & Carrier fc = ${carrierHz} Hz`,
-        explanation:
-          'Unlike Conventional AM, NO DC offset is added to m(t). Every watt of modulator output goes straight into the upper and lower sidebands.',
-        liveEffectNote: `Carrier fc = ${carrierHz} Hz, Ac = ${carrierAmpV.toFixed(2)} V; zero-crossings in m(t) will invert RF phase by 180°.`,
-        statusLabel: 'Zero-DC message input',
-        statusTone: 'nominal',
-        formulaTex: 'm(t),\\quad c(t)=A_c\\cos(2\\pi f_c t)',
-        timeAxisSec: msgStage.timeAxisSec,
-        timeTraces: [
-          { label: 'Carrier c(t)', role: 'carrier', samples: simData.carrierSamples },
-          { label: 'Message m(t)', role: 'message', samples: simData.messageSamples },
-        ],
-        rfSliceCount,
-        basebandSliceCount: fullSliceCount,
-        defaultZoom: 'rf',
-        timePlotTitle: 'Inputs: m(t) & Carrier c(t)',
-        specPlotTitle: 'Input Spectra: |M(f)| & |C(f)|',
-        freqHz: msgStage.freqHz,
-        specTraces: [
-          { label: '|M(f)| (baseband)', role: 'message', magValues: msgStage.magV },
-          { label: '|C(f)| (fc)', role: 'carrier', magValues: intermediateSpecs.carrierSpec.magV },
-        ],
-        specMaxFreqHz: carrierHz * 1.8,
-      },
-    ];
-
-    if (modulatorType === 'balanced') {
-      list.push(
-        {
-          id: 'dsb-branches',
-          section: 'modulator',
-          diagramTitle: 'Block 2 · AM± Arms',
-          diagramSymbol: 's+(t) & s−(t)',
-          outputWireLabel: 's+, s−',
-          blockTitle: 'Balanced AM Branches: Upper s+(t) & Inverted s−(t)',
-          ioSummary: 'Inputs: +m(t), −m(t), c(t) → Two AM Modulators → Outputs: s+(t), s−(t)',
-          explanation:
-            'Two identical AM modulators receive opposite messages +m(t) and −m(t). Notice each branch still carries a strong carrier spike at fc in its spectrum!',
-          liveEffectNote:
-            balanceImbalancePct > 0
-              ? `Gain imbalance of ${balanceImbalancePct}% reduces lower branch s−(t) amplitude—carrier cancellation next will be imperfect!`
-              : 'Perfect 0% branch imbalance guarantees equal carrier amplitude in s+(t) and s−(t).',
-          statusLabel: balanceImbalancePct > 0 ? `${balanceImbalancePct}% arm mismatch` : 'Arms balanced',
-          statusTone: balanceImbalancePct > 0 ? 'warning' : 'nominal',
-          formulaTex: 's_+(t)=\\frac{A_c}{2}[1+m(t)]\\cos\\omega_c t,\\quad s_-(t)=\\frac{A_c}{2}[1-m(t)]\\cos\\omega_c t',
-          timeAxisSec: modStage.timeAxisSec,
-          timeTraces: [
-            { label: 'Upper AM s+(t)', role: 'theory', samples: simData.txBranchPlusSamples },
-            { label: 'Lower AM s−(t)', role: 'carrier', samples: simData.txBranchMinusSamples, dashed: true },
-          ],
-          rfSliceCount,
-          basebandSliceCount: fullSliceCount,
-          defaultZoom: 'rf',
-          timePlotTitle: 'Balanced Arms: s+(t) & s−(t)',
-          specPlotTitle: 'Branch |S+(f)| (Has fc)',
-          freqHz: intermediateSpecs.branchPlusSpec.freqHz,
-          specTraces: [
-            { label: '|S+(f)| (carrier + sidebands)', role: 'carrier', magValues: intermediateSpecs.branchPlusSpec.magV },
-          ],
-          specMinFreqHz: Math.max(0, carrierHz - 1800),
-          specMaxFreqHz: carrierHz + 1800,
-        },
-        {
-          id: 'dsb-mod',
-          section: 'modulator',
-          diagramTitle: 'Block 3 · Subtract',
-          diagramSymbol: 's+ − s−',
-          outputWireLabel: 's_DSB(t)',
-          blockTitle: 'Balanced Subtractor Output s_DSB(t) = s+(t) − s−(t)',
-          ioSummary: 'Inputs: s+(t), s−(t) → Difference Node (−) → Output: s_DSB(t)',
-          explanation:
-            'Subtracting s−(t) from s+(t) cancels the carrier line at fc while reinforcing the double sidebands ±fm. Notice the 180° carrier phase reversal at every m(t) zero-crossing.',
-          liveEffectNote:
-            balanceImbalancePct > 0
-              ? `Carrier leakage visible at ${carrierHz} Hz (${simData.carrierSuppressionDb.toFixed(1)} dB suppression).`
-              : `Clean carrier null at ${carrierHz} Hz (${simData.carrierSuppressionDb.toFixed(1)} dB suppression); BT = ${simData.transmissionBwHz.toFixed(0)} Hz.`,
-          statusLabel: balanceImbalancePct > 0 ? `Leak (${simData.carrierSuppressionDb.toFixed(0)} dB supp.)` : 'Carrier suppressed',
-          statusTone: balanceImbalancePct > 0 ? 'warning' : 'nominal',
-          formulaTex: 's_{\\text{DSB}}(t) = s_+(t) - s_-(t) = A_c m(t)\\cos(2\\pi f_c t)',
-          timeAxisSec: modStage.timeAxisSec,
-          timeTraces: [
-            { label: 'DSB-SC s(t)', role: 'modulated', samples: simData.modulatedSamples },
-            { label: 'Envelope m(t)', role: 'message', samples: simData.messageSamples, dashed: true },
-          ],
-          rfSliceCount,
-          basebandSliceCount: fullSliceCount,
-          defaultZoom: 'baseband',
-          timePlotTitle: 'Balanced DSB-SC s(t)',
-          specPlotTitle: 'DSB-SC Spectrum |S(f)|',
-          freqHz: modStage.freqHz,
-          specTraces: [{ label: '|S_DSB(f)|', role: 'modulated', magValues: modStage.magV }],
-          specMinFreqHz: Math.max(0, carrierHz - 1800),
-          specMaxFreqHz: carrierHz + 1800,
-          bandwidthBracketHz: [
-            Math.max(0, carrierHz - simData.transmissionBwHz / 2),
-            carrierHz + simData.transmissionBwHz / 2,
-          ],
-        },
-      );
-    } else if (modulatorType === 'ring') {
-      list.push(
-        {
-          id: 'dsb-ring-raw',
-          section: 'modulator',
-          diagramTitle: 'Block 2 · Ring Bridge',
-          diagramSymbol: 'm(t) · p_sq(t)',
-          outputWireLabel: 'v_ring(t)',
-          blockTitle: 'Diode Ring Switching Output v_ring(t) = m(t) · p_sq(t)',
-          ioSummary: 'Inputs: m(t), ±1 Carrier Square Wave → Diode Bridge → Output: v_ring(t)',
-          explanation:
-            'The four-diode ring flips polarity ±1 at carrier rate fc, generating DSB-SC around fc PLUS odd switching harmonics at 3fc and 5fc before filtering.',
-          liveEffectNote:
-            balanceImbalancePct > 0
-              ? `Diode bridge mismatch (${balanceImbalancePct}%) injects a leaked carrier component at fc.`
-              : 'Symmetric switching cancels baseband m(t) and the fc carrier line, leaving sidebands at odd carrier harmonics.',
-          statusLabel: 'Pre-BPF odd harmonics',
-          statusTone: balanceImbalancePct > 0 ? 'warning' : 'nominal',
-          formulaTex: 'v_{\\text{ring}}(t) = m(t)\\cdot\\text{sgn}(\\cos 2\\pi f_c t)',
-          timeAxisSec: modStage.timeAxisSec,
-          timeTraces: [
-            { label: 'Ring raw v_ring(t)', role: 'modulated', samples: simData.preBpfRingSamples },
-            { label: 'Ring switch ±1', role: 'carrier', samples: simData.ringSwitchSamples, dashed: true },
-          ],
-          rfSliceCount,
-          basebandSliceCount: fullSliceCount,
-          defaultZoom: 'rf',
-          timePlotTitle: 'Ring Switch Raw Output',
-          specPlotTitle: 'Pre-BPF Ring (fc, 3fc)',
-          freqHz: intermediateSpecs.preBpfRingSpec.freqHz,
-          specTraces: [
-            { label: 'Pre-BPF |V_ring(f)|', role: 'carrier', magValues: intermediateSpecs.preBpfRingSpec.magV },
-            { label: 'Post-BPF DSB-SC', role: 'modulated', magValues: modStage.magV },
-          ],
-          specMaxFreqHz: carrierHz * 3.25,
-        },
-        {
-          id: 'dsb-mod',
-          section: 'modulator',
-          diagramTitle: 'Block 3 · BPF @ fc',
-          diagramSymbol: `BPF (${carrierHz} Hz)`,
-          outputWireLabel: 's_DSB(t)',
-          blockTitle: 'Ring Bandpass Filter Output s_DSB(t)',
-          ioSummary: 'Input: v_ring(t) → Bandpass Filter at fc → Output: s_DSB(t)',
-          explanation:
-            'Passes only the fundamental ±fc sidebands while rejecting 3fc and 5fc odd switching harmonics.',
-          liveEffectNote: `Carrier suppression = ${simData.carrierSuppressionDb.toFixed(1)} dB; clean DSB-SC waveform ready for channel.`,
-          statusLabel: balanceImbalancePct > 0 ? `Leak (${simData.carrierSuppressionDb.toFixed(0)} dB)` : 'Clean DSB-SC',
-          statusTone: balanceImbalancePct > 0 ? 'warning' : 'nominal',
-          formulaTex: 's_{\\text{DSB}}(t) = \\text{BPF}_{f_c}\\{v_{\\text{ring}}(t)\\} = \\frac{4}{\\pi}m(t)\\cos(2\\pi f_c t)',
-          timeAxisSec: modStage.timeAxisSec,
-          timeTraces: [{ label: 'BPF DSB-SC s(t)', role: 'modulated', samples: simData.modulatedSamples }],
-          rfSliceCount,
-          basebandSliceCount: fullSliceCount,
-          defaultZoom: 'baseband',
-          timePlotTitle: 'Post-BPF DSB-SC s(t)',
-          specPlotTitle: 'DSB-SC Spectrum |S(f)|',
-          freqHz: modStage.freqHz,
-          specTraces: [{ label: '|S_DSB(f)|', role: 'modulated', magValues: modStage.magV }],
-          specMinFreqHz: Math.max(0, carrierHz - 1800),
-          specMaxFreqHz: carrierHz + 1800,
-          bandwidthBracketHz: [
-            Math.max(0, carrierHz - simData.transmissionBwHz / 2),
-            carrierHz + simData.transmissionBwHz / 2,
-          ],
-        },
-      );
-    } else {
-      list.push({
-        id: 'dsb-mod',
-        section: 'modulator',
-        diagramTitle: 'Block 2 · Multiplier',
-        diagramSymbol: 'm(t) × c(t)',
-        outputWireLabel: 's_DSB(t)',
-        blockTitle: 'Product Modulator Output s_DSB(t) = Ac m(t) cos(2πfct)',
-        ioSummary: 'Inputs: m(t), c(t) → Analog Multiplier (×) → Output: s_DSB(t)',
-        explanation:
-          'Directly multiplies m(t) and Ac cos(2πfct), translating M(f) cleanly to fc ± fm with carrier phase inversions wherever m(t) changes sign.',
-        liveEffectNote:
-          balanceImbalancePct > 0
-            ? `DC offset imbalance leaks carrier at fc (${simData.carrierSuppressionDb.toFixed(1)} dB suppression).`
-            : `Zero carrier line at fc; 100% of power rests in the two sidebands.`,
-        statusLabel: balanceImbalancePct > 0 ? `Leak (${simData.carrierSuppressionDb.toFixed(0)} dB)` : 'Carrier suppressed',
-        statusTone: balanceImbalancePct > 0 ? 'warning' : 'nominal',
-        formulaTex: 's_{\\text{DSB}}(t) = A_c m(t)\\cos(2\\pi f_c t)',
-        timeAxisSec: modStage.timeAxisSec,
-        timeTraces: [
-          { label: 'DSB-SC s(t)', role: 'modulated', samples: simData.modulatedSamples },
-          { label: 'Message m(t)', role: 'message', samples: simData.messageSamples, dashed: true },
-        ],
-        rfSliceCount,
-        basebandSliceCount: fullSliceCount,
-        defaultZoom: 'baseband',
-        timePlotTitle: 'Product Modulator s(t)',
-        specPlotTitle: 'DSB-SC Spectrum |S(f)|',
-        freqHz: modStage.freqHz,
-        specTraces: [{ label: '|S_DSB(f)|', role: 'modulated', magValues: modStage.magV }],
-        specMinFreqHz: Math.max(0, carrierHz - 1800),
-        specMaxFreqHz: carrierHz + 1800,
-        bandwidthBracketHz: [
-          Math.max(0, carrierHz - simData.transmissionBwHz / 2),
-          carrierHz + simData.transmissionBwHz / 2,
-        ],
-      });
-    }
-
-    // Channel + Carrier Recovery + Coherent Mixer + LPF Output
-    list.push(
-      {
-        id: 'dsb-ch',
-        section: 'channel',
-        diagramTitle: 'Channel + Rx BPF',
-        diagramSymbol: `-${attenuationDb.toFixed(0)}dB + n(t)`,
-        outputWireLabel: 'r(t)',
-        blockTitle: 'Channel & Pre-Detection Bandpass Filter r(t)',
-        ioSummary: `Input: s_DSB(t) → −${attenuationDb.toFixed(1)} dB, σn=${noiseRmsV.toFixed(2)} V → Output: r(t)`,
-        explanation:
-          'Channel path loss and noise corrupt the transmitted wave. Because DSB-SC crosses zero whenever m(t) changes sign, envelope detection would rectify |m(t)|; coherent carrier recovery is required.',
-        liveEffectNote:
-          noiseRmsV > 1e-6
-            ? `Channel CNR = ${simData.channelSnrDb.toFixed(1)} dB in BT = ${simData.transmissionBwHz.toFixed(0)} Hz.`
-            : 'Noise-free channel.',
-        formulaTex: 'r(t) = \\alpha\\,s_{\\text{DSB}}(t) + n_{\\text{BPF}}(t)',
-        timeAxisSec: chStage.timeAxisSec,
-        timeTraces: [{ label: 'Received r(t)', role: 'noise', samples: simData.rxRfSamples }],
-        rfSliceCount,
-        basebandSliceCount: fullSliceCount,
-        defaultZoom: 'baseband',
-        timePlotTitle: 'Received DSB-SC r(t)',
-        specPlotTitle: 'Received Spectrum |R(f)|',
-        freqHz: chStage.freqHz,
-        specTraces: [{ label: '|R(f)|', role: 'noise', magValues: chStage.magV }],
-        specMinFreqHz: Math.max(0, carrierHz - 1800),
-        specMaxFreqHz: carrierHz + 1800,
-      },
-      {
-        id: 'dsb-cr',
-        section: 'demodulator',
-        diagramTitle: 'Demod 1 · LO Sync',
-        diagramSymbol: `Δφ=${phaseErrorDeg}°, Δf=${freqOffsetHz}Hz`,
-        outputWireLabel: 'c_LO(t)',
-        blockTitle: 'Carrier Recovery (Squaring & Costas Loops) → Local Oscillator c_LO(t)',
-        ioSummary: `Input: r(t) → Carrier Recovery / Manual Error → Output: cos(2π(fc+Δf)t + Δφ)`,
-        explanation:
-          'Because DSB-SC suppresses the carrier, the receiver regenerates a synchronous LO via a Squaring Loop (squaring r²(t) creates a spectral spike at 2fc, then ÷2) or Costas I/Q Loop (drives discriminator I·Q ∝ sin 2φ → 0).',
-        liveEffectNote: squaringPhaseInvert
-          ? '180° squaring-loop ambiguity active: LO polarity is inverted!'
-          : `LO phase error Δφ = ${phaseErrorDeg}°, frequency drift Δf = ${freqOffsetHz} Hz.`,
-        statusLabel: squaringPhaseInvert
-          ? '180° inverted LO'
-          : Math.abs(freqOffsetHz) > 0
-          ? `Drifting Δf=${freqOffsetHz} Hz`
-          : `Δφ=${phaseErrorDeg}°`,
-        statusTone: squaringPhaseInvert || Math.abs(freqOffsetHz) > 0 || phaseErrorDeg >= 45 ? 'warning' : 'nominal',
-        formulaTex: 's^2(t) = \\frac{A_c^2 m^2(t)}{2}\\!\\left[1 + \\cos(4\\pi f_c t)\\right]',
-        timeAxisSec: modStage.timeAxisSec,
-        timeTraces: [
-          { label: 'Local LO cos(·)', role: 'recovered', samples: simData.loSamples },
-          { label: 'Tx Carrier (ref)', role: 'theory', samples: simData.carrierSamples, dashed: true },
-        ],
-        rfSliceCount,
-        basebandSliceCount: rfSliceCount,
-        defaultZoom: 'rf',
-        timePlotTitle: 'Tx Carrier vs Local LO',
-        specPlotTitle: 'LO Spectrum |C_LO(f)|',
-        freqHz: intermediateSpecs.loSpec.freqHz,
-        specTraces: [{ label: '|C_LO(f)|', role: 'recovered', magValues: intermediateSpecs.loSpec.magV }],
-        specMaxFreqHz: carrierHz * 1.8,
-        extraVisual: (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                Squaring Loop (s² → 2fc) &amp; Costas I/Q Lock Controls
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                {(['both', 'costas', 'squaring'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setRecoveryMode(m)}
-                    className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
-                      recoveryMode === m
-                        ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                    }`}
-                  >
-                    {m === 'both' ? 'Both' : m === 'costas' ? 'Costas' : 'Squaring'}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (lockProgress >= 0.99) setLockProgress(0.05);
-                    setLockAnimating((v) => !v);
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]"
-                >
-                  {lockAnimating ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  <span>{lockAnimating ? 'Pause' : 'Animate lock'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLockProgress(0.05);
-                    setLockAnimating(true);
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
-                >
-                  <RotateCw className="h-3 w-3" />
-                  <span>Replay</span>
-                </button>
-              </div>
-            </div>
-            <SpectrumPlot
-              title={`Squaring @ 2fc=${carrierHz * 2} Hz`}
-              freqHz={simData.squarerSpecFreqHz}
-              traces={[
-                { label: '|S²(f)| (m² + 2fc)', role: 'carrier', magValues: simData.squarerSpecMagV },
-              ]}
-              minFreqHz={0}
-              maxFreqHz={carrierHz * 2.35}
-              height={190}
-            />
-          </div>
-        ),
-        secondaryVisual: (
-          <div className="space-y-3">
-            <TimePlot
-              title="Costas I/Q & Discriminator"
-              timeAxisSec={modStage.timeAxisSec}
-              traces={[
-                { label: 'I-arm (cos φ)', role: 'recovered', samples: simData.costasIArmSamples },
-                { label: 'Q-arm (sin φ)', role: 'carrier', samples: simData.costasQArmSamples, dashed: true },
-                { label: 'Discriminator I·Q', role: 'modulated', samples: simData.costasDiscriminatorSamples },
-              ]}
-              height={222}
-            />
-          </div>
-        ),
-      },
-      {
-        id: 'dsb-mix',
-        section: 'demodulator',
-        diagramTitle: 'Demod 2 · Mixer',
-        diagramSymbol: 'r(t) × c_LO(t)',
-        outputWireLabel: 'v_mix(t)',
-        blockTitle: 'Coherent Product Mixer Output (Pre-LPF 0 Hz & 2fc)',
-        ioSummary: 'Inputs: r(t), c_LO(t) → Product Mixer (×) → Output: v_mix(t)',
-        explanation:
-          'Multiplying DSB-SC by 2cos(2π(fc+Δf)t + φ) down-converts the sidebands to baseband 0 Hz AND creates an unwanted double-frequency image around 2fc.',
-        liveEffectNote:
-          `Pre-LPF spectrum visibly holds BOTH the wanted baseband at 0 Hz AND the unwanted 2fc term at ${carrierHz * 2} Hz before filtering.`,
-        statusLabel: 'Baseband + 2fc image',
-        statusTone: 'nominal',
-        formulaTex: '2s(t)\\cos(2\\pi f_c t + \\phi) = A_c m(t)\\cos\\phi\\,[1 + \\cos(4\\pi f_c t)]',
-        timeAxisSec: mixStage.timeAxisSec,
-        timeTraces: [{ label: 'Mixer out v_mix(t)', role: 'carrier', samples: simData.mixedPreLpfSamples }],
-        rfSliceCount,
-        basebandSliceCount: fullSliceCount,
-        defaultZoom: 'rf',
-        timePlotTitle: 'Pre-LPF Mixer v_mix(t)',
-        specPlotTitle: 'Mixer (0 Hz & 2fc)',
-        freqHz: mixStage.freqHz,
-        specTraces: [
-          { label: 'Pre-LPF |V_mix(f)|', role: 'carrier', magValues: mixStage.magV },
-          { label: 'Post-LPF |M̂(f)|', role: 'recovered', magValues: lpfStage.magV },
-        ],
-        specMaxFreqHz: carrierHz * 2.3,
-      },
-      {
-        id: 'dsb-lpf',
-        section: 'demodulator',
-        diagramTitle: 'Demod 3 · LPF',
-        diagramSymbol: 'LPF → m̂(t)',
-        outputWireLabel: 'm̂(t)',
-        blockTitle: 'Low-Pass Filter Output m̂(t) = m(t) cos(2πΔft + Δφ)',
-        ioSummary: 'Input: v_mix(t) → Baseband LPF (rejects 2fc) → Output: m̂(t)',
-        explanation:
-          'The low-pass filter strips the 2fc component, leaving the synchronous baseband output scaled by cos(Δφ). Any Δf frequency offset turns cos(2πΔft) into a slow beating envelope!',
-        liveEffectNote:
-          Math.abs(phaseErrorDeg - 90) <= 5
-            ? 'QUADRATURE NULL (Δφ ≈ 90°): cos(90°) = 0 vanishes the recovered signal!'
-            : Math.abs(freqOffsetHz) > 0
-            ? `BEATING FADING: Δf = ${freqOffsetHz} Hz flips output polarity ${simData.signFlipsPerSec} times/sec!`
-            : `Output amplitude = cos(${phaseErrorDeg}°) = ${cosScale.toFixed(2)}× of original.`,
-        statusLabel:
-          Math.abs(phaseErrorDeg - 90) <= 5
-            ? 'Quadrature null (90°)'
-            : Math.abs(freqOffsetHz) > 0
-            ? `${simData.signFlipsPerSec} flips/sec`
-            : `Scale ${cosScale.toFixed(2)}×`,
-        statusTone:
-          Math.abs(phaseErrorDeg - 90) <= 5 || Math.abs(freqOffsetHz) > 0 ? 'warning' : 'nominal',
-        formulaTex: '\\hat{m}(t) = \\text{LPF}\\{v_{\\text{mix}}(t)\\} = \\pm m(t)\\cos(2\\pi\\Delta f\\,t + \\Delta\\phi)',
-        timeAxisSec: lpfStage.timeAxisSec,
-        timeTraces: [
-          { label: 'Recovered m̂(t)', role: 'recovered', samples: simData.recoveredSamples },
-          { label: 'Original m(t)', role: 'theory', samples: simData.messageSamples, dashed: true },
-        ],
-        envelopeUpper: simData.beatingEnvelopeUpper,
-        envelopeLower: simData.beatingEnvelopeLower,
-        rfSliceCount: fullSliceCount,
-        basebandSliceCount: fullSliceCount,
-        defaultZoom: 'baseband',
-        timePlotTitle: 'Recovered m̂(t) vs Original',
-        specPlotTitle: 'LPF Output |M̂(f)| (2fc gone)',
-        freqHz: lpfStage.freqHz,
-        specTraces: [
-          { label: '|M̂(f)|', role: 'recovered', magValues: lpfStage.magV },
-          { label: '|M(f)| orig', role: 'message', magValues: msgStage.magV, dashed: true },
-        ],
-        specMaxFreqHz: Math.max(900, simData.transmissionBwHz * 2),
-        extraVisual: (
-          <OriginalVsRecoveredPlot
-            title="Coherent"
-            timeAxisSec={modStage.timeAxisSec}
-            originalSamples={simData.messageSamples}
-            recoveredSamples={simData.recoveredSamples}
-            height={195}
-          />
-        ),
-      },
-    );
-
-    return list;
-  }, [
-    modulatorType,
-    simData,
-    intermediateSpecs,
-    msgStage,
-    modStage,
-    chStage,
-    mixStage,
-    lpfStage,
-    carrierHz,
-    carrierAmpV,
-    balanceImbalancePct,
-    attenuationDb,
-    noiseRmsV,
-    phaseErrorDeg,
-    freqOffsetHz,
-    squaringPhaseInvert,
-    cosScale,
-    rfSliceCount,
-    fullSliceCount,
-    recoveryMode,
-    lockAnimating,
-    lockProgress,
-  ]);
+  const m = lab.metrics;
+  const activeMethodStatusShort = m.carrierRecoveryStatus;
 
   const readouts: ReadoutItem[] = [
     {
-      id: 'bw',
+      id: 'dsb-bw',
       label: 'Transmission Bandwidth BT',
-      measured: simData.transmissionBwHz.toFixed(0),
-      formula: simData.transmissionBwHz.toFixed(0),
+      measured: m.transmissionBwHz.toFixed(0),
+      formula: (2 * lab.effectiveMsgBwHz).toFixed(0),
       unit: 'Hz',
       definition: 'BT = 2W (upper + lower sidebands)',
       matchesFormula: true,
     },
     {
-      id: 'supp',
+      id: 'dsb-supp',
       label: 'Carrier Suppression',
-      measured: simData.carrierSuppressionDb.toFixed(1),
-      formula: balanceImbalancePct === 0 ? '> 45.0' : '30–50 typical',
-      unit: 'dB',
-      definition: 'Sideband-to-carrier leakage ratio at fc',
-      matchesFormula: balanceImbalancePct === 0 ? simData.carrierSuppressionDb > 40 : true,
-    },
-    {
-      id: 'snr',
-      label: 'Coherent Output SNR',
-      measured: noiseRmsV > 1e-6 ? simData.outputSnrDb.toFixed(1) : '∞',
-      formula: noiseRmsV > 1e-6 ? simData.channelSnrDb.toFixed(1) : '∞',
-      unit: 'dB',
-      definition: 'Post-LPF SNR (gains +3 dB at Δφ=0 vs CNR in 2W)',
+      measured: m.carrierSuppressionDbc.toFixed(1),
+      formula: m.carrierSuppressionDbc >= 45 ? '> 45.0' : 'Finite leak',
+      unit: 'dBc',
+      definition: 'Carrier leakage at fc relative to sideband power',
       matchesFormula: null,
     },
     {
-      id: 'phase-scale',
-      label: 'Recovered Scale |cos(Δφ)|',
-      measured:
-        Math.abs(freqOffsetHz) > 0.5
-          ? `${simData.measuredAmpRatio.toFixed(3)} (${simData.signFlipsPerSec}/s)`
-          : simData.measuredAmpRatio.toFixed(3),
-      formula: simData.formulaAmpRatio.toFixed(3),
-      unit: '',
-      definition: `cos(${phaseErrorDeg}°); ${simData.signFlipsPerSec} sign-flips/s at Δf=${freqOffsetHz} Hz`,
+      id: 'dsb-ptx',
+      label: 'Total Transmitted Power',
+      measured: m.totalTxPowerW.toFixed(3),
+      formula: m.theoreticalTxPowerW.toFixed(3),
+      unit: 'W',
+      definition: 'PT = ½ Ac² km² g² E[m²(t)] (1 Ω load)',
       matchesFormula:
-        Math.abs(freqOffsetHz) < 0.5 &&
-        Math.abs(simData.measuredAmpRatio - simData.formulaAmpRatio) <= 0.08,
-      toleranceNote: Math.abs(freqOffsetHz) >= 0.5 ? 'Beating under Δf ≠ 0' : undefined,
+        Math.abs(m.totalTxPowerW - m.theoreticalTxPowerW) <=
+        Math.max(0.05, m.theoreticalTxPowerW * 0.12),
+    },
+    {
+      id: 'dsb-prx',
+      label: 'Received Signal Power',
+      measured: m.rxSignalPowerW.toFixed(4),
+      formula: (m.totalTxPowerW * Math.pow(10, -params.attenuationDb / 10)).toFixed(4),
+      unit: 'W',
+      definition: `After −${params.attenuationDb.toFixed(1)} dB path loss & Rx BPF`,
+      matchesFormula: null,
+    },
+    {
+      id: 'dsb-presnr',
+      label: 'Predetection SNR',
+      measured: Number.isFinite(m.predetectionSnrDb) && params.noiseRmsV > 1e-6 ? m.predetectionSnrDb.toFixed(1) : '∞',
+      formula: params.noiseRmsV > 1e-6 ? m.predetectionSnrDb.toFixed(1) : '∞',
+      unit: 'dB',
+      definition: 'Sideband power / in-band noise power at Rx BPF output',
+      matchesFormula: null,
+    },
+    {
+      id: 'dsb-postsnr',
+      label: 'Postdetection SNR',
+      measured: params.noiseRmsV > 1e-6 ? m.postdetectionSnrDb.toFixed(1) : '∞',
+      formula: params.noiseRmsV > 1e-6 ? m.theoreticalPostSnrDb.toFixed(1) : '∞',
+      unit: 'dB',
+      definition: 'Recovered signal-to-noise power after LPF',
+      matchesFormula: null,
+    },
+    {
+      id: 'dsb-err',
+      label: 'Recovery Error (Gain-Exact)',
+      measured: `${m.gainNormalizedNrmsePct.toFixed(1)}% / ${m.gainExactNrmsePct.toFixed(1)}%`,
+      formula: '< 8.0% (ideal)',
+      unit: '',
+      definition: `Shape NRMSE / Exact-Gain NRMSE (τ_LPF=${(lab.lpfDelaySec * 1000).toFixed(2)} ms aligned)`,
+      matchesFormula: m.gainNormalizedNrmsePct <= 10,
+      toleranceNote: m.gainNormalizedNrmsePct > 10 ? 'Check phase/freq error, noise, or lock' : undefined,
+    },
+    {
+      id: 'dsb-gain',
+      label: 'Recovered Gain & Status',
+      measured: `${m.recoveredGainRatio.toFixed(2)}×`,
+      formula: `${m.expectedNominalGainRatio.toFixed(2)}×`,
+      unit: '',
+      definition: `LO Δf=${m.loFreqErrorHz.toFixed(1)} Hz · φ=${m.loPhaseErrorDeg.toFixed(1)}° · ${activeMethodStatusShort}`,
+      matchesFormula: Math.abs(m.recoveredGainRatio - m.expectedNominalGainRatio) <= 0.15,
+      toleranceNote: activeMethodStatusShort,
     },
   ];
 
-  const observations = [
-    modulatorType === 'balanced'
-      ? `Balanced Modulator subtracts s+(t) − s−(t) to cancel the carrier; ${balanceImbalancePct}% gain imbalance leaves ${simData.carrierSuppressionDb.toFixed(1)} dB carrier suppression.`
-      : modulatorType === 'ring'
-      ? `Diode Ring Modulator multiplies m(t) by square switching wave p_sq(t), then BPF at fc strips 3fc/5fc harmonics (${simData.carrierSuppressionDb.toFixed(1)} dB suppression).`
-      : `Product Modulator directly translates M(f) to fc ± fm with ${simData.carrierSuppressionDb.toFixed(1)} dB carrier suppression.`,
-    Math.abs(phaseErrorDeg - 90) <= 5
-      ? `At Δφ = ${phaseErrorDeg}° (quadrature null), cos(Δφ) → 0 and the coherent output vanishes.`
-      : Math.abs(freqOffsetHz) > 0.2
-      ? `LO frequency offset Δf = ${freqOffsetHz} Hz creates beating cos(2π·${freqOffsetHz}·t) with ${simData.signFlipsPerSec} sign reversals every second—a ${oscPpm} ppm crystal at ${RF_BAND_OPTIONS[rfBandIdx].label} drifts ±${oscDriftHz.toFixed(1)} Hz!`
-      : `Constant LO phase error Δφ = ${phaseErrorDeg}° scales recovered output cleanly by cos(${phaseErrorDeg}°) = ${cosScale.toFixed(2)} without adding distortion.`,
-    squaringPhaseInvert
-      ? 'Squaring-loop 180° phase ambiguity toggled ON: dividing 2fc by 2 locks with opposite carrier sign, inverting m̂(t).'
-      : 'Squaring loop regenerates a 2fc carrier line from s²(t); Costas loop drives Q-arm × I-arm phase discriminator sin(2φ) → 0.',
+  const observations: string[] = [
+    params.modulatorType === 'balanced'
+      ? `Balanced Modulator subtracts s+(t) − s−(t) from two parallel AM arms to cancel the carrier (${m.carrierSuppressionDbc.toFixed(1)} dBc suppression; arm gain/phase mismatch leaks fc).`
+      : params.modulatorType === 'ring'
+      ? `Diode Ring Modulator switches ±1 at fc (producing fc, 3fc, 5fc harmonics before the ${params.ringBpfBandwidthHz} Hz post-ring BPF strips odd harmonics, achieving ${m.carrierSuppressionDbc.toFixed(1)} dBc suppression).`
+      : `Product Modulator forms s(t) = Ac km m(t) cos(2πfct) with ${m.carrierSuppressionDbc.toFixed(1)} dBc carrier suppression and ${lab.complexEnvelope.zeroCrossingTimesSec.length} phase reversals in the trace window.`,
+    params.demodMethod === 'coherent'
+      ? Math.abs((params.loPhaseErrorDeg - params.channelPhaseDisturbDeg) - 90) <= 5
+        ? 'Quadrature null active: Δφ ≈ 90° drives cos(Δφ) → 0, silencing the coherent output.'
+        : Math.abs(params.loFreqOffsetHz - params.channelFreqOffsetHz) > 0.2
+        ? `Asynchronous LO drift (Δf = ${(params.loFreqOffsetHz - params.channelFreqOffsetHz).toFixed(1)} Hz) imposes beating cos(2πΔft) with ${lab.signFlipsPerSec.toFixed(0)} sign reversals/sec.`
+        : `Coherent detector mixes r(t) × A_LO cos(·) creating baseband 0 Hz + 2fc image (removed by order-${params.lpfOrder} LPF at ${params.lpfCutoffHz} Hz); Predetection SNR = ${m.predetectionSnrDb.toFixed(1)} dB → Postdetection SNR = ${m.postdetectionSnrDb.toFixed(1)} dB.`
+      : params.demodMethod === 'squaring'
+      ? `Squaring loop (${lab.squaringLoop.status.toUpperCase()}): E[m²(t)] = ${lab.squaringLoop.meanSquareMessage.toFixed(3)} V² yields a 2fc tone (${lab.squaringLoop.tone2fcSnrDb.toFixed(1)} dB SNR); ÷2 can lock at either 0° or 180°.`
+      : `Costas I/Q loop (${lab.costasLoop.lockLabel}): closed-loop feedback drives discriminator I·Q ∝ m²(t)sin(2φe) → 0, converging to φe = ${lab.costasLoop.finalPhaseErrDeg.toFixed(1)}° (equilibria 0° or 180°; ±90° is unstable).`,
+    `Envelope detector failure: positive envelope tracking follows |m(t)| (${lab.envelopeFailure.envelopeNrmsePct.toFixed(1)}% error vs ${lab.envelopeFailure.coherentNrmsePct.toFixed(1)}% coherent), destroying all negative signal polarity.`,
   ];
 
   const visualsAndControls = (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-      <div className="xl:col-span-4 space-y-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:pr-1">
-        <SignalSourceCard
-          sourceKind={sourceKind}
-          onSourceKindChange={setSourceKind}
-          messageFreqHz={messageFreqHz}
-          onMessageFreqChange={setMessageFreqHz}
-          messageAmpV={messageAmpV}
-          onMessageAmpChange={setMessageAmpV}
-          playingTarget={playingTarget}
-          onTogglePlay={togglePlay}
-          onAudioFileLoaded={(samples, sampleRate, name) =>
-            setCustomAudio({ samples, sampleRate, name })
-          }
-          audioFileName={customAudio?.name ?? null}
-        />
+    <div className="space-y-5">
+      {/* Top Laboratory Bar: Section Filter + Quick Status Telemetry */}
+      <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSectionFilter(tab.id)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded transition-colors ${
+                sectionFilter === tab.id
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
-        <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3.5">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)] pb-2 border-b border-[var(--border-hairline)]">
-            Tunable Modulator &amp; Coherent LO
-          </h2>
+        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+          <span>
+            TX: <span className="font-semibold text-[var(--text-primary)]">{params.modulatorType.toUpperCase()}</span>
+          </span>
+          <span>
+            Supp: <span className="font-semibold text-[var(--accent-primary)]">{m.carrierSuppressionDbc.toFixed(1)} dBc</span>
+          </span>
+          <span>
+            Pre-SNR: <span className="font-semibold text-[var(--text-primary)]">{m.predetectionSnrDb.toFixed(1)} dB</span>
+          </span>
+          <span>
+            RX: <span className="font-semibold text-[var(--text-primary)]">{activeMethodStatusShort}</span>
+          </span>
+        </div>
+      </div>
 
-          <div>
-            <span className="block text-xs text-[var(--text-secondary)] mb-1.5">
-              Tx Modulator Architecture
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'balanced', label: 'Balanced' },
-                  { id: 'ring', label: 'Diode Ring' },
-                  { id: 'product', label: 'Product' },
-                ] as const
-              ).map((opt) => (
+      {/* Top Shared Row: Signal Source + Conditioning Controls (4 cols) + Section A Intro (8 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-4 space-y-3.5">
+          <SignalSourceCard
+            sourceKind={params.sourceKind}
+            onSourceKindChange={(kind: AmSourceKind) => updateParams({ sourceKind: kind })}
+            messageFreqHz={params.messageFreqHz}
+            onMessageFreqChange={(hz) => updateParams({ messageFreqHz: hz })}
+            messageAmpV={params.messageAmpV}
+            onMessageAmpChange={(v) => updateParams({ messageAmpV: v })}
+            playingTarget={playingTarget}
+            onTogglePlay={togglePlay}
+            onAudioFileLoaded={(samples, sampleRate, name) => {
+              setCustomAudio({ samples, sampleRate, name });
+              updateParams({ sourceKind: 'audio-file' });
+            }}
+            audioFileName={customAudio?.name ?? null}
+            audioSampleRateHz={customAudio?.sampleRate ?? null}
+            audioBandwidthHz={params.messageBandwidthHz}
+            onAudioBandwidthChange={(hz) => updateParams({ messageBandwidthHz: hz })}
+            effectiveBandwidthHz={lab.effectiveMsgBwHz}
+            freqMinHz={60}
+            freqMaxHz={450}
+          />
+
+          {/* Additional Message Source Conditioning (Part 13: DC Offset, Phase, Bandwidth) */}
+          <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Source Conditioning &amp; DC Bias
+                </span>
+              </div>
+              {Math.abs(params.dcOffsetV) > 0.01 && (
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => setModulatorType(opt.id)}
-                  className={`px-2 py-1.5 text-xs font-medium rounded-md border transition-colors ${
-                    modulatorType === opt.id
-                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                      : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                  }`}
+                  onClick={() => updateParams({ dcOffsetV: 0 })}
+                  className="text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
                 >
-                  {opt.label}
+                  Zero DC
                 </button>
-              ))}
+              )}
             </div>
-          </div>
 
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">Branch / diode imbalance</span>
-              <span className="font-mono tabular-nums font-medium">
-                {balanceImbalancePct}% ({simData.carrierSuppressionDb.toFixed(0)} dB supp.)
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={20}
-              step={1}
-              value={balanceImbalancePct}
-              onChange={(e) => setBalanceImbalancePct(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">LO phase error Δφ</span>
-              <span className="font-mono tabular-nums font-medium">
-                {phaseErrorDeg}° (cos = {cosScale.toFixed(2)})
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={180}
-              step={5}
-              value={phaseErrorDeg}
-              onChange={(e) => setPhaseErrorDeg(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">LO frequency offset Δf</span>
-              <span className="font-mono tabular-nums font-medium">
-                {freqOffsetHz >= 0 ? '+' : ''}
-                {freqOffsetHz} Hz ({simData.signFlipsPerSec} flips/s)
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-25}
-              max={25}
-              step={1}
-              value={freqOffsetHz}
-              onChange={(e) => setFreqOffsetHz(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-2 rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-3 py-2 cursor-pointer">
-            <div>
-              <span className="block text-xs font-medium text-[var(--text-primary)]">
-                Squaring-loop 180° ambiguity
-              </span>
-              <span className="block text-[11px] text-[var(--text-muted)]">
-                Invert recovered LO polarity (±π lock state)
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={squaringPhaseInvert}
-              onChange={(e) => setSquaringPhaseInvert(e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <div className="rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-3 space-y-2">
-            <div className="flex justify-between items-center text-xs">
-              <span className="font-medium text-[var(--text-primary)]">
-                Oscillator accuracy (ppm → Hz)
-              </span>
-              <span className="font-mono tabular-nums font-semibold text-[var(--accent-primary)]">
-                ±{oscDriftHz.toFixed(1)} Hz
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              {RF_BAND_OPTIONS.map((b, i) => (
-                <button
-                  key={b.label}
-                  type="button"
-                  onClick={() => setRfBandIdx(i)}
-                  className={`px-1.5 py-1 text-[10px] font-medium rounded border transition-colors ${
-                    rfBandIdx === i
-                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                  }`}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
             <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>Crystal tolerance</span>
-                <span className="font-mono tabular-nums">{oscPpm} ppm</span>
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--text-secondary)]">Message DC offset</span>
+                <span className="font-mono tabular-nums font-medium">
+                  {params.dcOffsetV >= 0 ? '+' : ''}
+                  {params.dcOffsetV.toFixed(2)} V
+                </span>
               </div>
               <input
                 type="range"
-                min={1}
-                max={100}
-                step={1}
-                value={oscPpm}
-                onChange={(e) => setOscPpm(Number(e.target.value))}
+                min={-0.4}
+                max={0.4}
+                step={0.02}
+                value={params.dcOffsetV}
+                onChange={(e) => updateParams({ dcOffsetV: Number(e.target.value) })}
                 className="w-full accent-[var(--accent-primary)]"
               />
             </label>
-            <button
-              type="button"
-              onClick={() => setFreqOffsetHz(Math.min(25, Math.max(1, Math.round(oscDriftHz))))}
-              className="w-full px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] transition-colors"
-            >
-              Inject scaled drift (±{Math.min(25, Math.max(1, Math.round(oscDriftHz)))} Hz) as Δf
-            </button>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--text-secondary)]">Message phase θ_m</span>
+                <span className="font-mono tabular-nums font-medium">{params.messagePhaseDeg}°</span>
+              </div>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                step={15}
+                value={params.messagePhaseDeg}
+                onChange={(e) => updateParams({ messagePhaseDeg: Number(e.target.value) })}
+                className="w-full accent-[var(--accent-primary)]"
+              />
+            </label>
+
+            {params.sourceKind !== 'sinusoid' && params.sourceKind !== 'audio-file' && (
+              <label className="block space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Signal bandwidth W</span>
+                  <span className="font-mono tabular-nums font-medium">{params.messageBandwidthHz} Hz</span>
+                </div>
+                <input
+                  type="range"
+                  min={250}
+                  max={1200}
+                  step={50}
+                  value={params.messageBandwidthHz}
+                  onChange={(e) => updateParams({ messageBandwidthHz: Number(e.target.value) })}
+                  className="w-full accent-[var(--accent-primary)]"
+                />
+              </label>
+            )}
           </div>
+        </div>
 
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">Carrier frequency fc</span>
-              <span className="font-mono tabular-nums font-medium">{carrierHz} Hz</span>
+        {/* Section A sits prominently alongside Source Card when viewing All or Intro */}
+        <div className="xl:col-span-8">
+          {(sectionFilter === 'all' || sectionFilter === 'a') && (
+            <DsbIntroSection params={effectiveParams} lab={lab} onUpdate={updateParams} />
+          )}
+          {sectionFilter !== 'all' && sectionFilter !== 'a' && (
+            <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3">
+              <div className="text-xs font-mono font-semibold text-[var(--accent-primary)]">
+                ACTIVE LABORATORY OVERVIEW
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                Focused view active ({SECTION_TABS.find((t) => t.id === sectionFilter)?.label}). All sections share the same real-time DSP engine and audio monitor; switch back to{' '}
+                <button
+                  type="button"
+                  onClick={() => setSectionFilter('all')}
+                  className="font-semibold text-[var(--accent-primary)] underline"
+                >
+                  All Sections (A–E)
+                </button>{' '}
+                at any time to inspect the entire chain end-to-end.
+              </p>
             </div>
-            <input
-              type="range"
-              min={2500}
-              max={6500}
-              step={250}
-              value={carrierHz}
-              onChange={(e) => setCarrierHz(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">Channel attenuation</span>
-              <span className="font-mono tabular-nums font-medium">{attenuationDb.toFixed(1)} dB</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={15}
-              step={0.5}
-              value={attenuationDb}
-              onChange={(e) => setAttenuationDb(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--text-secondary)]">Channel noise σn</span>
-              <span className="font-mono tabular-nums font-medium">{noiseRmsV.toFixed(3)} V</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={0.2}
-              step={0.01}
-              value={noiseRmsV}
-              onChange={(e) => setNoiseRmsV(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
+          )}
         </div>
       </div>
 
-      <div className="xl:col-span-8 space-y-5">
-        <BlockFlowExplorer
-          title={`DSB-SC Block Pipeline: ${
-            modulatorType === 'balanced'
-              ? 'Balanced AM± Modulator'
-              : modulatorType === 'ring'
-              ? 'Diode Ring Switching Modulator'
-              : 'Product Modulator'
-          } → Coherent Detector`}
-          subtitle="Inspect every block's time waveform and spectrum from m(t) & c(t) through balanced cancellation / ring switching, Squaring/Costas recovery, 2fc mixing, and LPF output."
-          blocks={blocks}
-          defaultSelectedId={modulatorType === 'balanced' ? 'dsb-branches' : 'dsb-mod'}
+      {/* Section B: DSB-SC Generation Laboratory */}
+      {(sectionFilter === 'all' || sectionFilter === 'b') && (
+        <DsbGenerationLab
+          params={effectiveParams}
+          lab={lab}
+          nodeCatalog={nodeCatalog}
+          onUpdate={updateParams}
         />
+      )}
 
-        {/* Phase Sensitivity & PLL Convergence Reference */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <PolarPlot
-            title="Polar Gain |cos(Δφ)|"
-            anglesRad={phaseGeometry.anglesRad}
-            radii={phaseGeometry.radii}
-            maxRadius={1}
-            unitLabel="gain"
-            height={215}
-          />
-          <TheoryCurvePlot
-            title="Gain vs LO Phase Error Δφ"
-            xLabel="LO Phase Error Δφ (deg)"
-            yLabel="Amplitude Scale"
-            xUnit="°"
-            yUnit="×"
-            series={[
-              {
-                label: 'cos(Δφ)',
-                role: 'theory',
-                x: phaseGeometry.degAxis,
-                y: phaseGeometry.cosCurve,
-                dashed: true,
-              },
-            ]}
-            xRange={[0, 180]}
-            yRange={[-1.1, 1.1]}
-            kneeAnnotation={{
-              x: phaseErrorDeg,
-              y: cosScale,
-              label: `${cosScale.toFixed(2)}× @ ${phaseErrorDeg}°`,
-            }}
-            height={215}
-          />
-        </div>
+      {/* Section C: Transmission Channel & Receiver Front-End Preparation */}
+      {(sectionFilter === 'all' || sectionFilter === 'c') && (
+        <DsbChannelSection params={effectiveParams} lab={lab} onUpdate={updateParams} />
+      )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <TheoryCurvePlot
-            title="PLL Lock Trajectory"
-            xLabel="Locking Time (ms)"
-            yLabel="Residual Error (deg)"
-            xUnit="ms"
-            yUnit="°"
-            series={[
-              ...(recoveryMode === 'both' || recoveryMode === 'costas'
-                ? [{ label: 'Costas loop', role: 'recovered' as const, x: lockCurves.t, y: lockCurves.costas }]
-                : []),
-              ...(recoveryMode === 'both' || recoveryMode === 'squaring'
-                ? [{ label: 'Squaring loop', role: 'modulated' as const, x: lockCurves.t, y: lockCurves.squaring, dashed: true }]
-                : []),
-            ]}
-            xRange={[0, 40]}
-            yRange={[-15, Math.max(60, (phaseErrorDeg || 45) + 15)]}
-            kneeAnnotation={{
-              x: lockCurves.t[lockCurves.t.length - 1] ?? 0,
-              y: lockCurves.activeErrDeg,
-              label: `${lockCurves.activeErrDeg.toFixed(1)}°`,
-            }}
-            height={215}
-          />
-          <PhasorPlot
-            title="Tx Carrier vs Recovering LO"
-            vectors={[
-              { label: 'Tx carrier (0°)', role: 'carrier', amplitudeV: 1.0, frequencyHz: 0, phaseRad: 0 },
-              {
-                label: `Recovered LO (${lockCurves.activeErrDeg.toFixed(1)}°)`,
-                role: 'recovered',
-                amplitudeV: 0.9,
-                frequencyHz: freqOffsetHz * (1 - lockProgress),
-                phaseRad: (lockCurves.activeErrDeg * Math.PI) / 180,
-              },
-            ]}
-            maxRadiusV={1.25}
-            height={215}
-          />
-        </div>
+      {/* Section D: Demodulation & Carrier Recovery Laboratory */}
+      {(sectionFilter === 'all' || sectionFilter === 'd') && (
+        <DsbDemodulationLab
+          params={effectiveParams}
+          lab={lab}
+          nodeCatalog={nodeCatalog}
+          onUpdate={updateParams}
+        />
+      )}
 
-        <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-              LO Phase Error Attenuation Reference
-            </h3>
-            <span className="text-[11px] text-[var(--text-muted)]">
-              Constant φ attenuates amplitude by cos φ without adding noise
-            </span>
-          </div>
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border-hairline)] text-[11px] text-[var(--text-muted)]">
-                <th className="py-1.5 px-2 font-medium">Phase Error φ</th>
-                <th className="py-1.5 px-2 font-medium">Scale cos φ</th>
-                <th className="py-1.5 px-2 font-medium">Amplitude Loss</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-hairline)] font-mono">
-              {PHASE_ERROR_TABLE.map((r) => (
-                <tr key={r.phi}>
-                  <td className="py-1.5 px-2 text-[var(--text-primary)]">{r.phi}</td>
-                  <td className="py-1.5 px-2 text-[var(--text-secondary)]">{r.cosPhi}</td>
-                  <td className="py-1.5 px-2 text-[var(--text-muted)]">{r.loss}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Section E: Spectral Analysis, Phase Reversal, Method Comparison & Envelope Failure */}
+      {(sectionFilter === 'all' || sectionFilter === 'e') && (
+        <DsbComparisonSection params={effectiveParams} lab={lab} onUpdate={updateParams} />
+      )}
     </div>
   );
 
@@ -1074,11 +412,11 @@ export function DsbScPage() {
     <PageTemplate
       groupLabel="Amplitude modulation"
       title="DSB-SC"
-      note="Trace every block output of DSB-SC modulation (Balanced AM+ minus AM−, Diode Ring Switching, or Product) and Synchronous Coherent Detection (Carrier Recovery → Mixer 0 Hz + 2fc → LPF)."
+      note="Double-Sideband Suppressed-Carrier laboratory separating TX modulation (Product, Balanced AM±, Diode Ring), Channel + Rx BPF preparation, and Receiver coherent demodulation & carrier recovery (Manual LO, Squaring Loop 2fc→÷2, and Costas I/Q Loop)."
       formulas={[
-        { label: 'Balanced / Ring', tex: 's(t)=s_+(t)-s_-(t)=A_c m(t)\\cos(2\\pi f_c t)' },
-        { label: 'Squaring Line', tex: 's^2(t)=\\frac{A_c^2 m^2(t)}{2}[1+\\cos(4\\pi f_c t)]' },
-        { label: 'Coherent Output', tex: 'y(t)=A_c m(t)\\cos(2\\pi\\Delta f\\,t+\\phi)' },
+        { label: 'DSB-SC', tex: 's(t) = A_c k_m m(t)\\cos(2\\pi f_c t)' },
+        { label: 'Coherent', tex: '\\hat{m}(t) \\propto m(t)\\cos(2\\pi\\Delta f\\,t + \\Delta\\phi)' },
+        { label: 'BW', tex: 'B_T = 2W' },
       ]}
       visualsAndControls={visualsAndControls}
       observations={observations}

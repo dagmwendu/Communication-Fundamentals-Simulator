@@ -36,6 +36,11 @@ import { PreEmphasisDeEmphasisPage } from './components/noise/PreEmphasisDeEmpha
 import { ComparingSchemesPage } from './components/noise/ComparingSchemesPage';
 import { AudioVideoSystemPage } from './components/whole/AudioVideoSystemPage';
 import { RtlSdrPage } from './components/real/RtlSdrPage';
+import { AmBroadcastSystemPage } from './components/systems/AmBroadcastSystemPage';
+import { FmStereoSystemPage } from './components/systems/FmStereoSystemPage';
+import { AnalogTvSystemPage } from './components/systems/AnalogTvSystemPage';
+import { HfSsbSystemPage } from './components/systems/HfSsbSystemPage';
+import { WhereEveryTopicIsUsedPage } from './components/systems/WhereEveryTopicIsUsedPage';
 import { useSimulatorStore } from './store/useSimulatorStore';
 
 function renderTopicPage(topicId: string) {
@@ -92,6 +97,16 @@ function renderTopicPage(topicId: string) {
       return <ComparingSchemesPage />;
     case 'audio-video-system':
       return <AudioVideoSystemPage />;
+    case 'sys-am-broadcast':
+      return <AmBroadcastSystemPage />;
+    case 'sys-fm-broadcast-stereo':
+      return <FmStereoSystemPage />;
+    case 'sys-analog-tv':
+      return <AnalogTvSystemPage />;
+    case 'sys-hf-ssb':
+      return <HfSsbSystemPage />;
+    case 'sys-topic-map':
+      return <WhereEveryTopicIsUsedPage />;
     case 'rtl-sdr':
       return <RtlSdrPage />;
     default:
@@ -109,7 +124,8 @@ export default function App() {
     if (params.get('autostart') === '1') {
       navigateEngineDemo();
     } else if (params.get('topic')) {
-      navigateTopic(params.get('topic')!);
+      const fs = params.get('focusStage');
+      navigateTopic(params.get('topic')!, fs ? Number(fs) : undefined);
     }
   }, [navigateEngineDemo, navigateTopic]);
 

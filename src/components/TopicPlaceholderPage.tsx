@@ -42,11 +42,12 @@ export function TopicPlaceholderPage({ topicId }: TopicPlaceholderPageProps) {
           </div>
           <div className="space-y-1.5">
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Coming soon
+              {group?.id === 'real-life-systems' ? 'Reserved for Part 2' : 'Coming soon'}
             </h2>
             <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-xl">
-              This topic module will be added next with KaTeX notes, parameter sliders,
-              and live stage-by-stage plots.
+              {group?.id === 'real-life-systems'
+                ? 'This end-to-end real-life communication system page is reserved for Part 2 of the extension. AM Radio Broadcast and FM Radio Broadcast and Stereo are already live in this section.'
+                : 'This topic module will be added next with KaTeX notes, parameter sliders, and live stage-by-stage plots.'}
             </p>
           </div>
         </div>

@@ -363,5 +363,412 @@ describe('Amplitude modulation DSP engine', () => {
     assert.equal(vsb.dsbPreFilterSamples.length, 2048);
     assert.equal(vsb.mixedPreLpfSamples.length, 2048);
   });
+
+  // --- Part 10: Comprehensive Conventional AM Audit Regression Tests ---
+
+  it('1. Square-law ideal (a3 = 0): exact ka = 2*a2/a1, fc > 3W overlap guard, 2fc harmonic, clean recovery', () => {
+    const ideal = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 200,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'square-law',
+      a1Coeff: 1.2,
+      a2Coeff: 0.36,
+      a3Coeff: 0,
+    });
+    assert.equal(ideal.isCubicActive, false);
+    assert.ok(Math.abs(ideal.effectiveKa - (2 * 0.36) / 1.2) < 1e-4);
+    assert.equal(ideal.cubicCarrierShiftV, 0);
+    assert.equal(ideal.cubicImd2fmAmpV, 0);
+    assert.equal(ideal.cubicThirdHarmonicAmpV, 0);
+    assert.equal(ideal.hasSpectralOverlap, false);
+    assert.ok(ideal.outputSinadDb > 18, `Expected clean SINAD, got ${ideal.outputSinadDb}`);
+
+    // Triangle with W = 3*fm = 900 Hz, fc = 2400 Hz < 3*W (2700 Hz) triggers overlap
+    const overlap = evaluateConventionalAmChain({
+      sourceKind: 'triangle',
+      messageFreqHz: 300,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.5,
+      carrierHz: 2400,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'square-law',
+      a1Coeff: 1.0,
+      a2Coeff: 0.3,
+      a3Coeff: 0,
+    });
+    assert.equal(overlap.messageBwHz, 900);
+    assert.equal(overlap.hasSpectralOverlap, true);
+  });
+
+  it('2. Square-law nonideal cubic (a3 != 0): carrier gain shift, fc+-2fm IMD, 3fc harmonic, and 5W overlap check', () => {
+    const a1 = 1.0;
+    const a2 = 0.32;
+    const a3 = 0.08;
+    const ac = 1.8;
+    const am = 0.8;
+    const cubic = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 180,
+      messageAmpV: am,
+      carrierAmpV: ac,
+      carrierHz: 3200,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'square-law',
+      a1Coeff: a1,
+      a2Coeff: a2,
+      a3Coeff: a3,
+    });
+    assert.equal(cubic.isCubicActive, true);
+    // (3/4)*a3*Ac*(Ac^2 + 2*P_m) = (3/4)*a3*Ac*(Ac^2 + Am^2) for sinusoid
+    const expectedShift = (3 / 4) * a3 * ac * (ac * ac + am * am);
+    assert.ok(
+      Math.abs(cubic.cubicCarrierShiftV - expectedShift) < 1e-4,
+      `shift=${cubic.cubicCarrierShiftV}, expected=${expectedShift}`,
+    );
+    assert.ok(cubic.cubicImd2fmAmpV > 0.02);
+    assert.ok(cubic.cubicThirdHarmonicAmpV > 0.05);
+
+    // Verify 3*fc line appears in nonlinear spectrum
+    let max3fcMag = 0;
+    for (let k = 0; k < cubic.nonlinearSpecFreqHz.length; k++) {
+      if (Math.abs(cubic.nonlinearSpecFreqHz[k] - 9600) <= 60) {
+        if (cubic.nonlinearSpecMagV[k] > max3fcMag) max3fcMag = cubic.nonlinearSpecMagV[k];
+      }
+    }
+    assert.ok(max3fcMag > 0.05, `Expected 3fc peak in spectrum, got ${max3fcMag}`);
+
+    // fc = 4.2*W (< 5W) should pass quadratic check but fail 5W cubic check
+    const cubicOverlap = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 400,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.6,
+      carrierHz: 1680,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'square-law',
+      a1Coeff: 1.0,
+      a2Coeff: 0.3,
+      a3Coeff: 0.05,
+    });
+    assert.equal(cubicOverlap.hasSpectralOverlap, true);
+  });
+
+  it('3. Switching modulator: Vg=0 half-wave Fourier coefficients vs Vg>0 duty cycle shrinkage & 2fc generation', () => {
+    const swIdeal = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 150,
+      messageAmpV: 0.8,
+      carrierAmpV: 2.0,
+      carrierHz: 3500,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.8,
+      modulatorMethod: 'switching',
+      diodeThresholdV: 0,
+    });
+    assert.ok(Math.abs(swIdeal.switchingDutyCycle - 0.5) < 1e-4);
+    assert.ok(Math.abs(swIdeal.switchingFourierCoeffs.a0 - 0.5) < 1e-4);
+    assert.ok(Math.abs(swIdeal.switchingFourierCoeffs.a1 - 2 / Math.PI) < 1e-4);
+    assert.ok(Math.abs(swIdeal.switchingFourierCoeffs.a2) < 1e-6);
+    assert.ok(Math.abs(swIdeal.effectiveCarrierAmp - 1.0) < 1e-4);
+
+    // At Vgamma=0, p(t)*Ac*cos creates even harmonics (2fc) while p(t)*m(t) creates sidebands at 3fc+-fm and 5fc+-fm
+    let peak2fc = 0;
+    let peak3fcSb = 0;
+    let peak5fcSb = 0;
+    for (let k = 0; k < swIdeal.nonlinearSpecFreqHz.length; k++) {
+      const f = swIdeal.nonlinearSpecFreqHz[k];
+      const mag = swIdeal.nonlinearSpecMagV[k];
+      if (Math.abs(f - 7000) <= 60 && mag > peak2fc) peak2fc = mag;
+      if ((Math.abs(f - 10350) <= 45 || Math.abs(f - 10650) <= 45) && mag > peak3fcSb) {
+        peak3fcSb = mag;
+      }
+      if ((Math.abs(f - 17350) <= 45 || Math.abs(f - 17650) <= 45) && mag > peak5fcSb) {
+        peak5fcSb = mag;
+      }
+    }
+    assert.ok(
+      peak2fc > 0.2 && peak3fcSb > 0.04 && peak5fcSb > 0.02,
+      `peak2fc=${peak2fc}, peak3fcSb=${peak3fcSb}, peak5fcSb=${peak5fcSb}`,
+    );
+
+    // Nonzero diode threshold Vgamma = 0.6 V narrows duty cycle and introduces even harmonic a2 != 0
+    const swThresh = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 150,
+      messageAmpV: 0.8,
+      carrierAmpV: 2.0,
+      carrierHz: 3500,
+      modulationIndex: 0.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.8,
+      modulatorMethod: 'switching',
+      diodeThresholdV: 0.6,
+    });
+    assert.ok(swThresh.switchingDutyCycle < 0.42);
+    assert.ok(Math.abs(swThresh.switchingFourierCoeffs.a2) > 0.08);
+    assert.ok(swThresh.effectiveCarrierAmp < swIdeal.effectiveCarrierAmp);
+  });
+
+  it('4. Direct AM across mu = 0.25, 0.64, 1.0, 1.2: coherent mu, envelope clamping, over-modulation failure, monotonic eta', () => {
+    const mus = [0.25, 0.64, 1.0, 1.2];
+    const results = mus.map((mu) =>
+      evaluateConventionalAmChain({
+        sourceKind: 'sinusoid',
+        messageFreqHz: 140,
+        messageAmpV: 1.0,
+        carrierAmpV: 1.8,
+        carrierHz: 3500,
+        modulationIndex: mu,
+        attenuationDb: 0,
+        noiseRmsV: 0,
+        rcTimeMs: 0.85,
+        modulatorMethod: 'direct',
+      }),
+    );
+
+    for (let i = 0; i < mus.length; i++) {
+      assert.ok(
+        Math.abs(results[i].measuredMu - mus[i]) < 0.03,
+        `mu=${mus[i]} -> measuredMu=${results[i].measuredMu}`,
+      );
+      if (i > 0) {
+        assert.ok(results[i].formulaEfficiencyPct > results[i - 1].formulaEfficiencyPct);
+      }
+    }
+    assert.ok(results[2].detectorDiagnostic !== 'over-modulated');
+    // At mu=1.2, rectified envelope saturates at 1.0, coherent mu measures ~1.2, and SINAD drops sharply
+    assert.ok(Math.abs(results[3].trapezoidEnvelopeMu - 1.0) < 0.04);
+    assert.equal(results[3].detectorDiagnostic, 'over-modulated');
+    assert.ok(
+      results[3].outputSinadDb < results[1].outputSinadDb - 2.5,
+      `Overmodulated SINAD (${results[3].outputSinadDb}) should drop below mu=0.64 (${results[1].outputSinadDb})`,
+    );
+
+    const overSevere = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 1.5,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'direct',
+    });
+    assert.ok(overSevere.outputSinadDb < 16);
+  });
+
+  it('5. Triangle, pulse, audio-chord, and real-time audio-file resampling preserve bandwidth and recover cleanly', () => {
+    const tri = evaluateConventionalAmChain({
+      sourceKind: 'triangle',
+      messageFreqHz: 150,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 4200,
+      modulationIndex: 0.65,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.7,
+    });
+    assert.equal(tri.messageBwHz, 450);
+    assert.equal(tri.transmissionBwHz, 900);
+    assert.ok(tri.outputSinadDb > 14);
+
+    const pulse = evaluateConventionalAmChain({
+      sourceKind: 'pulse',
+      messageFreqHz: 120,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 4200,
+      modulationIndex: 0.65,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.7,
+    });
+    assert.equal(pulse.messageBwHz, 600);
+    assert.equal(pulse.transmissionBwHz, 1200);
+
+    // Real-time 44.1 kHz synthetic audio buffer (~0.2 s)
+    const srcFs = 44100;
+    const len = Math.floor(srcFs * 0.2);
+    const audioBuf = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const t = i / srcFs;
+      audioBuf[i] = 0.6 * Math.sin(2 * Math.PI * 220 * t) + 0.4 * Math.sin(2 * Math.PI * 550 * t);
+    }
+    const audioRes = evaluateConventionalAmChain({
+      sourceKind: 'audio-file',
+      messageFreqHz: 200,
+      messageAmpV: 1.0,
+      carrierAmpV: 2.0,
+      carrierHz: 4800,
+      modulationIndex: 0.7,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.65,
+      customAudioSamples: audioBuf,
+      customAudioSampleRateHz: srcFs,
+      audioBandwidthHz: 850,
+    });
+    assert.equal(audioRes.messageBwHz, 850);
+    assert.equal(audioRes.transmissionBwHz, 1700);
+    // Ensure real-time frequency is preserved (peak near 220 Hz, NOT warped ~80x higher)
+    const msgSpec = audioRes.stages[0];
+    let peakFreq = 0;
+    let peakVal = -1;
+    for (let k = 1; k < msgSpec.freqHz.length; k++) {
+      if (msgSpec.magV[k] > peakVal) {
+        peakVal = msgSpec.magV[k];
+        peakFreq = msgSpec.freqHz[k];
+      }
+    }
+    assert.ok(Math.abs(peakFreq - 220) < 40, `Expected real-time 220 Hz peak, got ${peakFreq} Hz`);
+  });
+
+  it('6. Envelope detector RC sweep: too-fast ripple, optimal tracking, and diagonal clipping extremes', () => {
+    const base = {
+      sourceKind: 'sinusoid' as const,
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.64,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+    };
+    const tooFast = evaluateConventionalAmChain({ ...base, rcTimeMs: 0.15 });
+    const optimal = evaluateConventionalAmChain({ ...base, rcTimeMs: 0.85 });
+    const diagClip = evaluateConventionalAmChain({ ...base, rcTimeMs: 3.5 });
+
+    assert.equal(tooFast.rcStatus, 'too-fast');
+    assert.equal(optimal.rcStatus, 'optimal');
+    assert.equal(diagClip.rcStatus, 'diagonal-clipping');
+    assert.ok(optimal.outputSinadDb > tooFast.outputSinadDb + 2.5);
+    assert.ok(optimal.outputSinadDb > diagClip.outputSinadDb + 4);
+    assert.ok(optimal.detectorGainRatio > tooFast.detectorGainRatio + 0.15);
+  });
+
+  it('7. Channel AWGN sweep: outputSnrDb matches formula in linear regime and degrades sharply below threshold', () => {
+    const clean = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.65,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+    });
+    // Multi-seed ensemble average verifies linear-regime SNR formula match
+    // (at fc=6000Hz, RC=0.5ms has 3dB cutoff 318Hz > 2*fm so RC droop <0.3dB; at fc=3500Hz, RC=0.85ms adds ~1.8dB RC roll-off at fm)
+    let avgOut6k = 0;
+    let avgForm6k = 0;
+    const seeds = [101, 202, 303, 404, 505, 606, 707, 808];
+    for (const s of seeds) {
+      const r = evaluateConventionalAmChain({
+        sourceKind: 'sinusoid',
+        messageFreqHz: 140,
+        messageAmpV: 1.0,
+        carrierAmpV: 1.8,
+        carrierHz: 6000,
+        modulationIndex: 0.65,
+        attenuationDb: 0,
+        noiseRmsV: 0.08,
+        rcTimeMs: 0.5,
+        seed: s,
+      });
+      avgOut6k += r.outputSnrDb;
+      avgForm6k += r.formulaOutputSnrDb;
+    }
+    avgOut6k /= seeds.length;
+    avgForm6k /= seeds.length;
+    const modNoise = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.65,
+      attenuationDb: 0,
+      noiseRmsV: 0.08,
+      rcTimeMs: 0.85,
+    });
+    const heavyNoise = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.65,
+      attenuationDb: 0,
+      noiseRmsV: 3.5,
+      rcTimeMs: 0.85,
+    });
+
+    assert.ok(clean.outputSnrDb > 60);
+    assert.ok(
+      Math.abs(avgOut6k - avgForm6k) < 1.0,
+      `avgOut6k=${avgOut6k.toFixed(2)}, avgForm6k=${avgForm6k.toFixed(2)}`,
+    );
+    assert.ok(Math.abs(modNoise.outputSnrDb - modNoise.formulaOutputSnrDb) < 3.0);
+    assert.ok(heavyNoise.preCnrDb < 10);
+    assert.ok(heavyNoise.outputSnrDb < modNoise.outputSnrDb - 18);
+  });
+
+  it('8. Load resistance R scales Pc, PUSB, PLSB, and Pt by 1/R while preserving modulation efficiency', () => {
+    const r1 = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 150,
+      messageAmpV: 1.0,
+      carrierAmpV: 2.0,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      loadResistanceOhm: 1,
+    });
+    const r50 = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 150,
+      messageAmpV: 1.0,
+      carrierAmpV: 2.0,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      loadResistanceOhm: 50,
+    });
+
+    assert.equal(r50.loadResistanceOhm, 50);
+    assert.ok(Math.abs(r50.carrierPowerW * 50 - r1.carrierPowerW) < 1e-4);
+    assert.ok(Math.abs(r50.usbPowerW * 50 - r1.usbPowerW) < 1e-4);
+    assert.ok(Math.abs(r50.lsbPowerW * 50 - r1.lsbPowerW) < 1e-4);
+    assert.ok(Math.abs(r50.totalTxPowerW * 50 - r1.totalTxPowerW) < 1e-4);
+    assert.ok(Math.abs(r50.formulaEfficiencyPct - r1.formulaEfficiencyPct) < 1e-4);
+  });
 });
+
 

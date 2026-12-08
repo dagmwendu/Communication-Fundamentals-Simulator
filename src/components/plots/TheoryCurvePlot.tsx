@@ -123,11 +123,22 @@ export function TheoryCurvePlot({
           if (s.dashed) ctx2d.setLineDash([6, 4]);
           ctx2d.beginPath();
           const len = Math.min(s.x.length, s.y.length);
+          let penDown = false;
           for (let i = 0; i < len; i++) {
-            const px = toPx(s.x[i]);
-            const py = toPy(s.y[i]);
-            if (i === 0) ctx2d.moveTo(px, py);
-            else ctx2d.lineTo(px, py);
+            const xv = s.x[i];
+            const yv = s.y[i];
+            if (!Number.isFinite(xv) || !Number.isFinite(yv)) {
+              penDown = false;
+              continue;
+            }
+            const px = toPx(xv);
+            const py = toPy(yv);
+            if (!penDown) {
+              ctx2d.moveTo(px, py);
+              penDown = true;
+            } else {
+              ctx2d.lineTo(px, py);
+            }
           }
           ctx2d.stroke();
           ctx2d.restore();

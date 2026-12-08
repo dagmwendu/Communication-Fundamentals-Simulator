@@ -127,6 +127,35 @@ describe('Noise and Link DSP engine', () => {
       ifBwMultiplier: 2.0,
     });
     assert.ok(wideIf.ifPreMeasuredSnrDb < highSnr.ifPreMeasuredSnrDb - 2.2);
+
+    // Equal-PT gives SSB +3 dB higher IF pre-SNR than DSB-SC; Equal-Ac matches Comparison slide table
+    const dsbEqPt = evaluateAmFamilyNoise({
+      sourceKind: 'sinusoid',
+      activeScheme: 'dsb',
+      messageFreqHz: 200,
+      amModIndexMu: 0.7,
+      inputSnrDb: 24,
+      powerMode: 'equal-pt',
+    });
+    const ssbEqPt = evaluateAmFamilyNoise({
+      sourceKind: 'sinusoid',
+      activeScheme: 'ssb',
+      messageFreqHz: 200,
+      amModIndexMu: 0.7,
+      inputSnrDb: 24,
+      powerMode: 'equal-pt',
+    });
+    assert.ok(ssbEqPt.ifPreMeasuredSnrDb > dsbEqPt.ifPreMeasuredSnrDb + 2.0);
+
+    const eqAc = evaluateAmFamilyNoise({
+      sourceKind: 'sinusoid',
+      activeScheme: 'ssb',
+      messageFreqHz: 200,
+      amModIndexMu: 0.7,
+      inputSnrDb: 24,
+      powerMode: 'equal-ac',
+    });
+    assert.ok(Math.abs(eqAc.ssbTheorySnrDb - 21.0) < 0.1);
   });
 
   it('FM noise produces parabolic spectrum, PM produces flat spectrum, Ac/limiter/zero-crossings behave accurately', () => {
@@ -218,6 +247,12 @@ describe('Noise and Link DSP engine', () => {
     });
     assert.ok(noisyCross.zeroCrossings.jitterRmsUs > fmRes.zeroCrossings.jitterRmsUs * 2.0);
     assert.ok(fmRes.chain.limiterZonalBpfOut.length === 2048);
+
+    // Slide 59 check: D = 2.0 point exists on FoM axis with F_theory = 6.0 for tone FM and baseband ref = 1
+    const d2Idx = fmRes.fomVsDAxis.indexOf(2);
+    assert.ok(d2Idx >= 0);
+    assert.ok(Math.abs(fmRes.fomVsDTheory[d2Idx] - 6.0) < 1e-6);
+    assert.equal(fmRes.fomBasebandRef[d2Idx], 1.0);
   });
 
   it('Pre-emphasis / de-emphasis 75us beats 50us in noise suppression and shrinks required Carson BW', () => {
@@ -241,6 +276,14 @@ describe('Noise and Link DSP engine', () => {
     assert.ok(r75.deEmphasisGainFormulaDb > r50.deEmphasisGainFormulaDb);
     assert.ok(Math.abs(r75.deEmphasisGainMeasuredDb - r75.deEmphasisGainFormulaDb) < 0.8);
     assert.ok(r75.carsonBwWithPeKhz < r75.carsonBwNoPeKhz);
+
+    // 4-stage time-domain PE/DE chain proves f^2 noise reduction & symmetric two-sided filters
+    assert.equal(r75.chain.audioOriginal.length, 2048);
+    assert.ok(r75.chain.measuredSnrWithPeDb > r75.chain.measuredSnrNoPeDb + 5.0);
+    const zeroIdx = r75.twoSidedFreqKhz.indexOf(0);
+    assert.ok(zeroIdx >= 0);
+    assert.ok(Math.abs(r75.twoSidedHpreLinear[zeroIdx] - 1.0) < 0.01);
+    assert.ok(Math.abs(r75.twoSidedHdeSqLinear[zeroIdx] - 1.0) < 0.01);
   });
 
   it('Comparing schemes fills measured metrics for AM, DSB-SC, SSB, VSB, and FM', () => {

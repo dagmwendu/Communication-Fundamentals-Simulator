@@ -534,7 +534,10 @@ export interface AmFamilyChainBuffers {
   finalRecoveredRaw: Float32Array;
 }
 
+export type AmPowerComparisonMode = 'equal-pt' | 'equal-ac';
+
 export interface AmFamilyNoiseResult {
+  powerMode: AmPowerComparisonMode;
   timeAxisSec: Float32Array;
   originalSamples: Float32Array;
   amRecovered: Float32Array;
@@ -576,6 +579,7 @@ function simulateSingleSnrPointAmFamily(options: {
   gammaDb: number;
   phiRad: number;
   ifBwMult: number;
+  powerMode: AmPowerComparisonMode;
   seed: number;
 }): {
   amRec: Float32Array;
@@ -613,6 +617,7 @@ function simulateSingleSnrPointAmFamily(options: {
     gammaDb,
     phiRad,
     ifBwMult,
+    powerMode,
     seed,
   } = options;
   const n = message.length;
@@ -633,10 +638,11 @@ function simulateSingleSnrPointAmFamily(options: {
   }
   pmNorm /= n;
 
-  // Common Transmitted Power P_T = 1.0 W across all three schemes
-  const acAm = Math.sqrt(2 / (1 + mu * mu * pmNorm));
-  const acDsb = Math.sqrt(2 / Math.max(1e-6, pmNorm));
-  const acSsb = Math.sqrt(4 / Math.max(1e-6, pmNorm));
+  // Either Equal Transmitted Power (P_T = 1.0 W) or Fixed Carrier Amplitude Ac (Comparison slide)
+  const sharedAc = Math.sqrt(2 / Math.max(1e-6, pmNorm));
+  const acAm = powerMode === 'equal-pt' ? Math.sqrt(2 / (1 + mu * mu * pmNorm)) : sharedAc;
+  const acDsb = sharedAc;
+  const acSsb = powerMode === 'equal-pt' ? Math.sqrt(4 / Math.max(1e-6, pmNorm)) : sharedAc;
 
   const sAm = new Float32Array(n);
   const sDsb = new Float32Array(n);
@@ -736,7 +742,8 @@ function simulateSingleSnrPointAmFamily(options: {
   const ssbSnrDb = 10 * Math.log10(ssbCheck.signalPower / ssbCheck.errorPower);
 
   // Pre-detection CNR for AM in B_T = 2*W*ifBwMult
-  const amCnrDb = gammaDb - 10 * Math.log10(2 * ifBwMult);
+  const amCarrierShare = powerMode === 'equal-pt' ? 1 / (1 + mu * mu * pmNorm) : 1 / Math.max(1e-6, pmNorm);
+  const amCnrDb = gammaDb + 10 * Math.log10(amCarrierShare) - 10 * Math.log10(2 * ifBwMult);
 
   return {
     amRec,
@@ -776,6 +783,7 @@ export function evaluateAmFamilyNoise(options: {
   inputSnrDb: number;
   loPhaseErrorDeg?: number;
   ifBwMultiplier?: number;
+  powerMode?: AmPowerComparisonMode;
   seed?: number;
 }): AmFamilyNoiseResult {
   const {
@@ -788,6 +796,7 @@ export function evaluateAmFamilyNoise(options: {
     inputSnrDb,
     loPhaseErrorDeg = 0,
     ifBwMultiplier = 1.0,
+    powerMode = 'equal-pt',
     seed = 603,
   } = options;
 
@@ -825,6 +834,13 @@ export function evaluateAmFamilyNoise(options: {
   const cosPhi = Math.max(0.05, Math.abs(Math.cos(phiRad)));
   const phaseErrorLossDb = 20 * Math.log10(cosPhi); // negative dB penalty
 
+  const amLinearTheoryAt = (gDb: number) =>
+    powerMode === 'equal-pt'
+      ? gDb + 10 * Math.log10(Math.max(1e-6, amFoM))
+      : gDb + 10 * Math.log10(Math.max(1e-6, mu * mu));
+  const dsbLinearOffsetDb = 0;
+  const ssbLinearOffsetDb = powerMode === 'equal-pt' ? 0 : -3.0103;
+
   const current = simulateSingleSnrPointAmFamily({
     message,
     messageHilbert,
@@ -835,6 +851,7 @@ export function evaluateAmFamilyNoise(options: {
     gammaDb: inputSnrDb,
     phiRad,
     ifBwMult,
+    powerMode,
     seed,
   });
 
@@ -865,8 +882,6 @@ export function evaluateAmFamilyNoise(options: {
   const sweepTheoryRefDb: number[] = [];
   const sweepCoherentTheoryDb: number[] = [];
 
-  const amLinearTheoryAt = (gDb: number) => gDb + 10 * Math.log10(Math.max(1e-6, amFoM));
-
   for (let g = -2; g <= 34; g += 2) {
     const pt = simulateSingleSnrPointAmFamily({
       message,
@@ -878,6 +893,7 @@ export function evaluateAmFamilyNoise(options: {
       gammaDb: g,
       phiRad,
       ifBwMult,
+      powerMode,
       seed: seed + g * 13 + 7,
     });
     sweepInputSnrDb.push(g);
@@ -912,7 +928,14 @@ export function evaluateAmFamilyNoise(options: {
       : activeScheme === 'dsb'
       ? current.preSnrDsbDb
       : current.preSnrSsbDb;
-  const ifPreTheorySnrDb = inputSnrDb - 10 * Math.log10(ifBwHz / bwHz);
+  const ifPreTheorySnrDb =
+    powerMode === 'equal-pt'
+      ? inputSnrDb - 10 * Math.log10(ifBwHz / bwHz)
+      : activeScheme === 'am'
+      ? inputSnrDb + 10 * Math.log10(1 + mu * mu * pmNorm) - 10 * Math.log10(ifBwHz / bwHz)
+      : activeScheme === 'dsb'
+      ? inputSnrDb - 10 * Math.log10(ifBwHz / bwHz)
+      : inputSnrDb - 3.0103 - 10 * Math.log10(ifBwHz / bwHz);
 
   const txSignal =
     activeScheme === 'am' ? current.sAm : activeScheme === 'dsb' ? current.sDsb : current.sSsb;
@@ -932,6 +955,7 @@ export function evaluateAmFamilyNoise(options: {
       : current.ssbLpf;
 
   return {
+    powerMode,
     timeAxisSec,
     originalSamples: message,
     amRecovered: current.amRec,
@@ -942,8 +966,8 @@ export function evaluateAmFamilyNoise(options: {
     dsbMeasuredSnrDb: current.dsbSnrDb,
     ssbMeasuredSnrDb: current.ssbSnrDb,
     amTheorySnrDb: amLinearTheoryAt(inputSnrDb),
-    dsbTheorySnrDb: inputSnrDb + phaseErrorLossDb,
-    ssbTheorySnrDb: inputSnrDb + phaseErrorLossDb,
+    dsbTheorySnrDb: inputSnrDb + dsbLinearOffsetDb + phaseErrorLossDb,
+    ssbTheorySnrDb: inputSnrDb + ssbLinearOffsetDb + phaseErrorLossDb,
     ifPreMeasuredSnrDb,
     ifPreTheorySnrDb,
     phaseErrorLossDb,
@@ -1051,6 +1075,7 @@ export interface FmNoiseResult {
   fomVsDAxis: number[];
   fomVsDMeasured: number[];
   fomVsDTheory: number[];
+  fomBasebandRef: number[];
   zeroCrossings: FmZeroCrossingInfo;
   phasorData: FmPhasorInfo;
   chain: FmNoiseChainBuffers;
@@ -1630,12 +1655,21 @@ export function evaluateFmNoise(options: {
     gainVsBetaTheoryDb.push(10 * Math.log10(Math.max(1e-6, fomAtB)));
   }
 
-  // Sweep Deviation Ratio D = 0.4 .. 3.5 for Linear Figure of Merit (Slide 59)
+  // Sweep Deviation Ratio D = 0.0 .. 3.25 for Linear Figure of Merit (Slide 59: D=2 -> F=6 for FM tone)
   const fomVsDAxis: number[] = [];
   const fomVsDMeasured: number[] = [];
   const fomVsDTheory: number[] = [];
+  const fomBasebandRef: number[] = [];
   const gammaLin28 = Math.pow(10, testGammaDb / 10);
-  for (let d = 0.4; d <= 3.51; d += 0.35) {
+  for (let d = 0.0; d <= 3.26; d += 0.25) {
+    const fomTheory = angleMode === 'fm' ? 3 * d * d * pmToneFactor : d * d * pmToneFactor;
+    if (d < 0.15) {
+      fomVsDAxis.push(Number(d.toFixed(2)));
+      fomVsDMeasured.push(Number(fomTheory.toFixed(3)));
+      fomVsDTheory.push(Number(fomTheory.toFixed(3)));
+      fomBasebandRef.push(1.0);
+      continue;
+    }
     const testDev = d * basebandBwHz;
     const pt = simulateFmNoiseSinglePoint({
       message,
@@ -1652,7 +1686,8 @@ export function evaluateFmNoise(options: {
     });
     fomVsDAxis.push(Number(d.toFixed(2)));
     fomVsDMeasured.push(Math.pow(10, pt.snrDb / 10) / gammaLin28);
-    fomVsDTheory.push(angleMode === 'fm' ? 3 * d * d * pmToneFactor : d * d * pmToneFactor);
+    fomVsDTheory.push(fomTheory);
+    fomBasebandRef.push(1.0);
   }
 
   const fomLinearMeasured =
@@ -1704,6 +1739,7 @@ export function evaluateFmNoise(options: {
     fomVsDAxis,
     fomVsDMeasured,
     fomVsDTheory,
+    fomBasebandRef,
     zeroCrossings: chainInfo?.zeroCrossings ?? fallbackZeroCross,
     phasorData: {
       iClean: chainInfo?.iClean ?? new Float32Array(0),
@@ -1736,6 +1772,18 @@ export function evaluateFmNoise(options: {
 
 export type EmphasisPreset = '50us' | '75us';
 
+export interface PreDeEmphasisChainBuffers {
+  sampleRateHz: number;
+  timeAxisSec: Float32Array;
+  audioOriginal: Float32Array;
+  preEmphasizedTx: Float32Array;
+  discNoisyWithPe: Float32Array;
+  unemphasizedNoisy: Float32Array;
+  deEmphasizedRecovered: Float32Array;
+  measuredSnrNoPeDb: number;
+  measuredSnrWithPeDb: number;
+}
+
 export interface PreDeEmphasisResult {
   tauUs: number;
   cornerFreqHz: number;
@@ -1744,6 +1792,9 @@ export interface PreDeEmphasisResult {
   preEmphasisMagDb: number[];
   deEmphasisMagDb: number[];
   netResponseMagDb: number[];
+  twoSidedFreqKhz: number[];
+  twoSidedHpreLinear: number[];
+  twoSidedHdeSqLinear: number[];
   noiseFreqAxisHz: number[];
   noiseBeforePsd: number[];
   noiseAfterPsd: number[];
@@ -1759,6 +1810,7 @@ export interface PreDeEmphasisResult {
   snrNoPeCurveDb: number[];
   snrWithPeCurveDb: number[];
   toneBoostDb: number;
+  chain: PreDeEmphasisChainBuffers;
 }
 
 export function evaluatePreDeEmphasis(options: {
@@ -1791,6 +1843,20 @@ export function evaluatePreDeEmphasis(options: {
     preEmphasisMagDb.push(10 * Math.log10(hPeSq));
     deEmphasisMagDb.push(10 * Math.log10(hDeSq));
     netResponseMagDb.push(10 * Math.log10(netSq));
+  }
+
+  // Two-sided linear shapes matching Slides 61 & 62: H_pre(f) and |H_de(f)|^2 across [-20, +20] kHz
+  const twoSidedFreqKhz: number[] = [];
+  const twoSidedHpreLinear: number[] = [];
+  const twoSidedHdeSqLinear: number[] = [];
+  for (let i = 0; i < 81; i++) {
+    const fKhz = -20 + (40 * i) / 80;
+    const absF = Math.abs(fKhz * 1000);
+    const hPreLin = Math.sqrt((1 + Math.pow(absF / cornerFreqHz, 2)) / (1 + Math.pow(absF / f2Hz, 2)));
+    const hDeSq = 1 / (1 + Math.pow(absF / cornerFreqHz, 2));
+    twoSidedFreqKhz.push(Number(fKhz.toFixed(2)));
+    twoSidedHpreLinear.push(Number(hPreLin.toFixed(3)));
+    twoSidedHdeSqLinear.push(Number(hDeSq.toFixed(3)));
   }
 
   // Simulate discriminator parabolic noise before vs after de-emphasis across 0..W
@@ -1861,6 +1927,72 @@ export function evaluatePreDeEmphasis(options: {
       (1 + Math.pow(fmToneHz / cornerFreqHz, 2)) / (1 + Math.pow(fmToneHz / f2Hz, 2)),
     );
 
+  // 4-Stage Time-Domain Pre-Emphasis / Discriminator f^2 Noise / De-Emphasis Chain
+  const sampleRateHz = 48000;
+  const n = 2048;
+  const timeAxisSec = new Float32Array(n);
+  const audioOriginal = new Float32Array(n);
+  const probeToneClamped = clamp(fmToneHz, 500, Math.min(15000, audioBwHz));
+  // Audio source: strong low-freq voice fundamental + mid tone + softer high-frequency probe tone
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRateHz;
+    timeAxisSec[i] = t;
+    audioOriginal[i] =
+      0.72 * Math.sin(2 * Math.PI * 450 * t) +
+      0.34 * Math.sin(2 * Math.PI * 1800 * t) +
+      0.22 * Math.sin(2 * Math.PI * probeToneClamped * t);
+  }
+
+  // Stage 2: Pre-emphasis TX H_pre(f) = (1 + j f/f1)/(1 + j f/f2)
+  const preEmphasizedTx = applyFrequencyDomainFilter(audioOriginal, sampleRateHz, (f) => {
+    if (Math.abs(f) > audioBwHz * 1.05) return { re: 0, im: 0 };
+    const ratio1 = f / cornerFreqHz;
+    const ratio2 = f / f2Hz;
+    const denom = 1 + ratio2 * ratio2;
+    return {
+      re: (1 + ratio1 * ratio2) / denom,
+      im: (ratio1 - ratio2) / denom,
+    };
+  });
+
+  // Stage 3: Discriminator f^2 shaped noise across 0..audioBwHz calibrated to inputSnrDb
+  const timeNoiseRng = createSeededRng(seed + 19);
+  const rawWhite = new Float32Array(n);
+  for (let i = 0; i < n; i++) rawWhite[i] = sampleGaussian(timeNoiseRng);
+  const rawF2Noise = applyFrequencyDomainFilter(rawWhite, sampleRateHz, (f) => {
+    const af = Math.abs(f);
+    if (af > audioBwHz) return { re: 0, im: 0 };
+    // Amplitude transfer proportional to |f| -> PSD proportional to f^2
+    return { re: af / audioBwHz, im: 0 };
+  });
+
+  const sigRms = linearSignalRms(audioOriginal);
+  const targetDiscSnrDb = clamp(inputSnrDb - 10, 6, 36);
+  const targetNoiseRms = sigRms / Math.pow(10, targetDiscSnrDb / 20);
+  const curNoiseRms = Math.max(1e-9, linearSignalRms(rawF2Noise));
+  const noiseScale = targetNoiseRms / curNoiseRms;
+
+  const discNoisyWithPe = new Float32Array(n);
+  const unemphasizedNoisy = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const nd = rawF2Noise[i] * noiseScale;
+    discNoisyWithPe[i] = preEmphasizedTx[i] + nd;
+    unemphasizedNoisy[i] = audioOriginal[i] + nd;
+  }
+
+  // Stage 4: Complementary RC De-emphasis H_de(f) = 1 / (1 + j f/f1)
+  const deEmphasizedRecovered = applyFrequencyDomainFilter(discNoisyWithPe, sampleRateHz, (f) => {
+    if (Math.abs(f) > audioBwHz * 1.05) return { re: 0, im: 0 };
+    const ratio = f / cornerFreqHz;
+    const denom = 1 + ratio * ratio;
+    return { re: 1 / denom, im: -ratio / denom };
+  });
+
+  const noPeAlign = removeDcAndAlign(audioOriginal, unemphasizedNoisy, 128);
+  const withPeAlign = removeDcAndAlign(audioOriginal, deEmphasizedRecovered, 128);
+  const measuredSnrNoPeDb = 10 * Math.log10(noPeAlign.signalPower / noPeAlign.errorPower);
+  const measuredSnrWithPeDb = 10 * Math.log10(withPeAlign.signalPower / withPeAlign.errorPower);
+
   return {
     tauUs,
     cornerFreqHz,
@@ -1869,6 +2001,9 @@ export function evaluatePreDeEmphasis(options: {
     preEmphasisMagDb,
     deEmphasisMagDb,
     netResponseMagDb,
+    twoSidedFreqKhz,
+    twoSidedHpreLinear,
+    twoSidedHdeSqLinear,
     noiseFreqAxisHz,
     noiseBeforePsd,
     noiseAfterPsd,
@@ -1884,6 +2019,17 @@ export function evaluatePreDeEmphasis(options: {
     snrNoPeCurveDb,
     snrWithPeCurveDb,
     toneBoostDb,
+    chain: {
+      sampleRateHz,
+      timeAxisSec,
+      audioOriginal,
+      preEmphasizedTx,
+      discNoisyWithPe,
+      unemphasizedNoisy,
+      deEmphasizedRecovered: withPeAlign.aligned,
+      measuredSnrNoPeDb,
+      measuredSnrWithPeDb,
+    },
   };
 }
 
