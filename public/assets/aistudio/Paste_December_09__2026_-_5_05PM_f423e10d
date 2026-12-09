@@ -1,0 +1,835 @@
+# Upgrade the Existing FM and PM Learning Module — Deep Visual Explanation of Angle Modulation
+
+Act as a senior Communication Systems professor, DSP engineer, and interactive simulation developer.
+
+**Extend ONLY the existing “Phase and Frequency Modulation” introductory page in my existing Communication Systems Simulator. Do not rebuild the application or replace the entire angle-modulation module.**
+
+The purpose of this page is to help students understand, visually and mathematically, what FM and PM actually do to a carrier.
+
+## Important scope boundary
+
+The simulator already has separate topics for:
+
+- FM Generation
+- FM Demodulation
+- FM Spectrum and Bandwidth
+
+Keep these existing topics and their navigation intact.
+
+For this introductory Phase and Frequency Modulation page:
+
+- Do not include detailed FM or PM generation circuits or implementation techniques.
+- Do not include VCO, Armstrong, PLL, discriminator, limiter, or other generation/demodulation architectures.
+- Do not duplicate the separate generation and demodulation lessons.
+- Focus on the meaning of instantaneous phase, instantaneous frequency, phase deviation, frequency deviation, modulation index, constant envelope, carrier-cycle spacing, and how FM and PM respond to different message waveforms.
+
+The current page already has useful features, including sinusoidal, triangle, pulse and audio sources; sensitivity controls; FM and PM waveforms; instantaneous-frequency visualizations; key readouts; and a stage-chain visualization.
+
+Preserve useful existing controls and calculations, but replace or relocate the generation/demodulation stage-chain presentation from this introductory page. The separate FM Generation and FM Demodulation pages must remain accessible and unchanged.
+
+---
+
+# 1. Improve the introductory explanation: What is angle modulation?
+
+At the top of the page, create a clear visual introduction titled:
+
+**Understanding Frequency Modulation (FM) and Phase Modulation (PM)**
+
+Start with an unmodulated carrier:
+
+c(t) = Ac cos(2πfc t + θ0)
+
+Explain that:
+
+- Ac is carrier amplitude.
+- fc is carrier frequency.
+- θ0 is initial carrier phase.
+- The carrier can be represented by a rotating phasor of constant length Ac.
+- Its angle changes with time.
+- Instantaneous frequency describes the rate at which the total phase angle changes.
+
+Use the general angle-modulated signal:
+
+s(t) = Ac cos[ψ(t)]
+
+ψ(t) = 2πfc t + φ(t)
+
+where:
+
+- ψ(t) is total instantaneous phase in radians.
+- 2πfc t is the unmodulated carrier phase.
+- φ(t) is the phase deviation caused by modulation.
+
+Show the central relationship:
+
+fi(t) = (1/2π) dψ(t)/dt
+
+fi(t) = fc + (1/2π) dφ(t)/dt
+
+Make the distinction between **total instantaneous phase ψ(t)** and **phase deviation φ(t)** visually clear. Do not use the terms interchangeably.
+
+### Required visual
+
+Show a rotating phasor with:
+
+- Constant radius Ac.
+- Rotating angle ψ(t).
+- Reference carrier rotation 2πfc t.
+- Additional phase deviation φ(t).
+
+Add a toggle to compare an unmodulated carrier, an FM carrier, and a PM carrier.
+
+The animation should help students understand that FM and PM both modify the angle of the carrier, not its ideal amplitude.
+
+---
+
+# 2. Phase Modulation (PM) — complete explanation
+
+Create a dedicated PM learning panel.
+
+Explain:
+
+**In PM, the instantaneous phase deviation is directly proportional to the message signal.**
+
+For an arbitrary message m(t):
+
+φPM(t) = kp m(t)
+
+sPM(t) = Ac cos[2πfc t + kp m(t)]
+
+where kp is the phase sensitivity in rad/unit of message amplitude.
+
+If m(t) is measured in volts, kp is in rad/V.
+
+### A. Instantaneous frequency in PM
+
+Derive visibly:
+
+fi(t) = (1/2π) dψ(t)/dt
+
+fi,PM(t) = fc + (kp/2π) dm(t)/dt
+
+Therefore:
+
+fd,PM(t) = fi(t) − fc = (kp/2π) dm(t)/dt
+
+Explain:
+
+- PM phase deviation follows the message waveform.
+- PM instantaneous-frequency deviation follows the derivative (slope) of the message.
+- When the message has a large positive slope, instantaneous frequency rises above fc.
+- When the message has a large negative slope, instantaneous frequency falls below fc.
+- When the message is constant, instantaneous frequency returns to fc, even though the carrier may retain a constant phase offset.
+
+### B. Maximum phase deviation in PM
+
+ΔφPM = kp max|m(t)|
+
+For a message with peak amplitude Am:
+
+ΔφPM = kp Am
+
+The PM modulation index for a single-tone message is:
+
+βp = kp Am
+
+Explain that βp is the maximum phase deviation in radians.
+
+### C. Maximum frequency deviation in PM
+
+For an arbitrary differentiable message:
+
+ΔfPM = (kp/2π) max|dm(t)/dt|
+
+Explain that PM frequency deviation depends on both phase sensitivity and the maximum slope of the message waveform.
+
+For a sinusoidal message, show the simplified expression later in the single-tone comparison.
+
+---
+
+# 3. Frequency Modulation (FM) — complete explanation
+
+Create a separate FM learning panel.
+
+Explain:
+
+**In FM, the instantaneous frequency deviation is directly proportional to the message signal.**
+
+For an arbitrary message m(t):
+
+fi,FM(t) = fc + kf m(t)
+
+fd,FM(t) = kf m(t)
+
+where kf is frequency sensitivity in Hz per unit of message amplitude.
+
+If m(t) is measured in volts, kf is in Hz/V.
+
+### A. Instantaneous phase in FM
+
+Because instantaneous frequency is the derivative of phase:
+
+φFM(t) = 2πkf ∫[t0 to t] m(τ)dτ + φ0
+
+sFM(t) = Ac cos[2πfc t + φFM(t)]
+
+Explain:
+
+- FM instantaneous frequency follows the message directly.
+- FM phase deviation follows the integral of the message.
+- When m(t) is positive, frequency is above fc.
+- When m(t) is negative, frequency is below fc.
+- When m(t) is zero, instantaneous frequency equals fc.
+- The phase deviation depends on the accumulated message area over time.
+
+Use a well-defined integration reference t0 and initial phase φ0. For zero-mean periodic messages, choose a consistent phase reference. For messages containing a DC component, explain that the integral includes a continuing phase ramp corresponding to a carrier frequency offset.
+
+### B. Maximum frequency deviation in FM
+
+ΔfFM = kf max|m(t)|
+
+For peak message amplitude Am:
+
+ΔfFM = kf Am
+
+This is the maximum absolute departure of instantaneous frequency from the unmodulated carrier frequency.
+
+### C. Maximum phase deviation in FM
+
+For an arbitrary waveform, calculate phase deviation from the integral:
+
+ΔφFM = max over the selected observation window of |φFM(t) − φ0|
+
+Clearly identify that, for arbitrary message shapes, the maximum phase deviation depends on the waveform and observation interval.
+
+For a single sinusoidal message, use the familiar modulation index expression:
+
+βf = ΔfFM/fm
+
+Do not incorrectly apply this single-tone expression to arbitrary messages without explaining the applicable bandwidth or deviation ratio.
+
+---
+
+# 4. A major interactive comparison: FM vs PM
+
+Create a dedicated side-by-side comparison panel.
+
+Use the same input message, carrier amplitude, and carrier frequency for both modulators.
+
+Show the formulas together:
+
+| Quantity | PM | FM |
+|---|---|---|
+| Phase deviation | kp m(t) | 2πkf ∫m(τ)dτ |
+| Instantaneous frequency | fc + kp/(2π) dm(t)/dt | fc + kf m(t) |
+| Frequency deviation | kp/(2π) dm(t)/dt | kf m(t) |
+| Maximum phase deviation | kp max|m(t)| | max of the integrated phase deviation over the observation window |
+| Maximum frequency deviation | kp/(2π) max|dm/dt| | kf max|m(t)| |
+
+Allow students to click any row and see that quantity highlighted in the plots.
+
+Use live formulas rather than static numerical examples.
+
+### Essential comparison insight
+
+Show this relationship:
+
+FM of m(t) is equivalent to PM of the integral of m(t), with corresponding sensitivity scaling.
+
+PM of m(t) is equivalent to FM of the derivative of m(t), with corresponding sensitivity scaling.
+
+Show a small conceptual diagram:
+
+FM(m(t)) ↔ PM(∫m(t)dt)
+
+PM(m(t)) ↔ FM(dm(t)/dt)
+
+Explain the physical meaning of this equivalence without introducing generation circuits.
+
+---
+
+# 5. Single-tone message — animated mathematical experiment
+
+This is a particularly important experiment because it makes the difference between FM and PM clear.
+
+Allow the user to select a sinusoidal message:
+
+m(t) = Am cos(2πfmt)
+
+Show the complete derivation.
+
+## FM single-tone equations
+
+sFM(t) = Ac cos[2πfc t + βf sin(2πfmt)]
+
+βf = Δf/fm = kf Am/fm
+
+Instantaneous frequency:
+
+fi,FM(t) = fc + kf Am cos(2πfmt)
+
+Peak frequency deviation:
+
+ΔfFM = kf Am
+
+Phase deviation:
+
+φFM(t) = βf sin(2πfmt)
+
+Maximum phase deviation:
+
+ΔφFM = βf = ΔfFM/fm
+
+## PM single-tone equations
+
+sPM(t) = Ac cos[2πfc t + βp cos(2πfmt)]
+
+βp = kp Am
+
+Instantaneous frequency:
+
+fi,PM(t) = fc − kp Am fm sin(2πfmt)
+
+Peak frequency deviation:
+
+ΔfPM = kp Am fm
+
+Phase deviation:
+
+φPM(t) = βp cos(2πfmt)
+
+Maximum phase deviation:
+
+ΔφPM = βp = kp Am
+
+### Visualize the critical difference
+
+Use synchronized graphs:
+
+1. Input sinusoidal message.
+2. FM phase deviation.
+3. PM phase deviation.
+4. FM instantaneous frequency.
+5. PM instantaneous frequency.
+6. FM carrier waveform.
+7. PM carrier waveform.
+
+Show cursor tracking at the same time value in every graph.
+
+The student should immediately notice:
+
+- FM instantaneous frequency is in phase with the sinusoidal message.
+- PM instantaneous frequency is proportional to the derivative of the sinusoidal message.
+- The PM frequency-deviation waveform is shifted by 90° relative to the message for this cosine convention.
+- FM phase deviation is the integral of the message.
+- PM phase deviation follows the message.
+
+Add a visible calculation panel that updates Am, fm, kp, kf, βf, βp, ΔfFM, ΔfPM, ΔφFM and ΔφPM.
+
+---
+
+# 6. Support different message waveform shapes
+
+Do not limit the FM/PM lesson to sinusoidal modulation.
+
+Preserve the current source selector and include:
+
+- Sinusoidal.
+- Triangular.
+- Square wave.
+- Rectangular pulse.
+- Pulse train.
+- Sawtooth.
+- Multi-tone message.
+- Audio signal.
+
+Use the same message signal for FM and PM so the student can compare their behavior fairly.
+
+For every source type, show these synchronized plots:
+
+1. Input m(t).
+2. FM instantaneous frequency deviation.
+3. PM instantaneous frequency deviation.
+4. FM phase deviation.
+5. PM phase deviation.
+6. FM modulated carrier.
+7. PM modulated carrier.
+
+### A. Sinusoidal input
+
+Demonstrate the sinusoidal behavior described above.
+
+### B. Triangular input
+
+This is a particularly useful teaching example.
+
+FM:
+- Instantaneous frequency follows the triangular message.
+- Carrier frequency progressively rises and falls with the message amplitude.
+
+PM:
+- Instantaneous-frequency deviation follows the triangle's slope.
+- For ideal linear triangle segments, the slope is approximately constant, so the PM frequency deviation produces positive and negative plateaus.
+- At the triangle corners, the derivative changes abruptly.
+
+Make these effects visible in the waveform and frequency plots.
+
+### C. Square-wave input
+
+FM:
+- Frequency moves between two levels corresponding to the two message levels.
+- The carrier cycles are closer together at the higher instantaneous frequency and farther apart at the lower instantaneous frequency.
+
+PM:
+- The phase deviation follows the two square-wave levels.
+- Frequency deviation appears around the rising and falling transitions.
+- During a flat message plateau, instantaneous frequency returns to fc.
+
+### D. Rectangular pulse input
+
+FM:
+- While the pulse is active, frequency shifts by the corresponding deviation.
+- When the pulse ends, frequency returns to the carrier frequency.
+
+PM:
+- The carrier undergoes a phase transition when the pulse starts and an opposite transition when it ends.
+- The largest frequency changes occur around the pulse edges.
+
+### E. Sawtooth input
+
+Show that FM follows the sawtooth amplitude while PM frequency deviation follows its slope, with a strong transition at the reset point.
+
+### Important numerical detail for discontinuous signals
+
+Ideal square waves, rectangular pulses and sawtooth resets contain discontinuities. Their mathematical derivatives include impulses.
+
+Do not display misleading infinite numerical values.
+
+Use configurable finite rise and fall times or a bandwidth-limited approximation for numerical simulation. Explain that the ideal derivative would contain an impulse at a discontinuity, while the finite-bandwidth model produces a short, high-amplitude transition.
+
+Display the selected rise/fall time so students understand what is being modeled.
+
+### F. Audio and multi-tone input
+
+For audio and multi-tone signals:
+
+- Display the original message.
+- Display the FM and PM angle-modulated carriers.
+- Display instantaneous phase deviation.
+- Display instantaneous frequency deviation.
+- Display their spectra.
+- Allow zooming into a short time interval.
+- Provide cursor inspection.
+
+The plots must be generated from the actual simulated audio/message samples, not an unrelated illustrative curve.
+
+---
+
+# 7. Make phase deviation and frequency deviation visually understandable
+
+Add a dedicated visualization called:
+
+**What Does Deviation Actually Mean?**
+
+This should be one of the most useful educational parts of the entire page.
+
+### A. Phase deviation
+
+On the carrier waveform, show the unmodulated carrier as a reference.
+
+Show the modulated carrier and indicate its phase displacement relative to the reference carrier at the same time.
+
+For example, display:
+
+- Reference carrier peak.
+- Actual modulated carrier peak.
+- Time displacement between corresponding peaks.
+- Equivalent angular displacement.
+
+Use a small phasor diagram to show the angle difference.
+
+For PM, the phase displacement directly follows the message.
+
+For FM, the phase displacement accumulates through the integral of the message.
+
+### B. Frequency deviation
+
+Show the carrier's nominal frequency fc as a horizontal reference line.
+
+Plot the instantaneous frequency fi(t).
+
+Shade or highlight:
+
+- Frequencies above fc.
+- Frequencies below fc.
+- Positive frequency deviation.
+- Negative frequency deviation.
+- Maximum positive deviation.
+- Maximum negative deviation.
+
+Display the numerical maximum deviation in Hz or kHz.
+
+### C. Carrier-cycle spacing visualization
+
+Create a magnified carrier waveform with:
+
+- Close spacing for higher instantaneous frequency.
+- Wider spacing for lower instantaneous frequency.
+- A reference unmodulated carrier underneath.
+- Moving cursor showing the current instantaneous frequency.
+
+Make it clear that frequency variation appears as changes in cycle spacing, not amplitude.
+
+### D. Zero-crossing visualization
+
+Show the zero crossings of the modulated carrier.
+
+Compare them with the regular zero crossings of the original carrier.
+
+Explain that angle modulation carries information through changing cycle timing, whereas conventional AM changes the amplitude envelope.
+
+---
+
+# 8. Visualize constant envelope and rotating phasors
+
+Create an interactive panel:
+
+**Constant Envelope — What Changes in FM and PM?**
+
+Display FM and PM waveforms with a visible envelope.
+
+Show that:
+
+| Property | AM | FM / PM |
+|---|---|---|
+| Ideal carrier amplitude | Varies with message | Constant |
+| Envelope | Carries message information | Constant |
+| Instantaneous frequency | Normally remains fc for conventional AM | Varies with modulation |
+| Phase deviation | Normally zero in conventional AM | Varies with message |
+| Information representation | Amplitude | Angle / frequency / phase |
+
+Use an AM signal as a comparison:
+
+sAM(t) = Ac[1 + μmn(t)]cos(2πfc t)
+
+Keep μ within the valid non-overmodulated range for the basic comparison.
+
+Display three synchronized waveforms:
+
+- AM.
+- FM.
+- PM.
+
+Use the same carrier frequency and message waveform.
+
+Show an envelope detector-style visual guide only as an illustration of where the message appears in AM. Do not add a demodulator or a receiver circuit to this page.
+
+For FM and PM, show that the envelope remains at Ac while the zero-crossing timing changes.
+
+Also include an animated rotating phasor:
+
+- AM: changing radius.
+- FM: changing angular velocity.
+- PM: changing angular displacement relative to the reference.
+
+This comparison should make the distinction immediately understandable.
+
+---
+
+# 9. What happens when we increase FM and PM?
+
+Add a prominent interactive experiment:
+
+**Increase the Modulation — What Changes?**
+
+Provide separate sliders for:
+
+- FM sensitivity kf.
+- PM sensitivity kp.
+- Message amplitude Am.
+- Message frequency fm.
+- Carrier frequency fc.
+- Carrier amplitude Ac.
+
+Do not use one shared modulation-depth slider for FM and PM. They have different meanings and relationships.
+
+Add a Play Sweep feature that gradually increases the selected parameter and records the change in the plots and numerical readouts.
+
+### A. Increasing FM sensitivity kf
+
+Show that:
+
+- Maximum frequency deviation increases.
+- The instantaneous-frequency waveform moves farther away from fc.
+- Phase deviation becomes larger for a fixed single-tone message.
+- Carrier cycles become more crowded and spread out.
+- The FM modulation index βf increases for fixed fm.
+- The qualitative occupied spectrum generally expands.
+
+### B. Increasing PM sensitivity kp
+
+Show that:
+
+- Maximum phase deviation increases.
+- The phasor moves farther away from the reference phase.
+- Carrier waveform peaks and zero crossings shift more strongly in time.
+- Maximum frequency deviation also increases for a fixed message waveform because it depends on the message slope.
+- The PM modulation index βp increases.
+- The qualitative occupied spectrum generally expands.
+
+### C. Increasing message amplitude Am
+
+Show how the effects increase in both FM and PM.
+
+Calculate and update all maximum deviations and modulation indices from the current source.
+
+### D. Increasing message frequency fm
+
+This is a particularly important FM-versus-PM comparison.
+
+For a single sinusoidal message and fixed Am, kf and kp:
+
+FM:
+- Maximum frequency deviation ΔfFM = kf Am remains constant.
+- FM modulation index βf = ΔfFM/fm decreases as fm increases.
+
+PM:
+- Maximum phase deviation βp = kp Am remains constant.
+- Maximum frequency deviation ΔfPM = kp Am fm increases linearly with fm.
+
+Display this comparison dynamically and explain why FM and PM respond differently to changes in message frequency.
+
+---
+
+# 10. AM versus FM versus PM — what is better and why?
+
+Add a balanced educational comparison panel.
+
+Do not claim that FM and PM are universally better than AM.
+
+Explain the actual advantages and trade-offs.
+
+### AM
+
+- The envelope directly carries the message.
+- It is relatively simple to generate and detect.
+- Amplitude noise directly affects the information-bearing envelope.
+- Conventional AM has a varying envelope and uses power in the carrier.
+
+### FM and PM
+
+- Their ideal envelope is constant.
+- They can use more efficient nonlinear RF power amplifiers.
+- Amplitude variations caused by some channel noise/interference can be limited before frequency/phase detection.
+- Angle modulation can provide improved noise performance under suitable operating conditions.
+- The information is encoded in carrier angle, so it is less visually obvious from the envelope.
+- They generally require more bandwidth as modulation deviation increases.
+- Their receiver processing is more involved than basic AM envelope detection.
+
+Use a visual comparison of:
+
+1. Envelope behavior.
+2. Carrier-cycle spacing.
+3. Phasor movement.
+4. Instantaneous phase.
+5. Instantaneous frequency.
+6. Qualitative spectrum width.
+7. Transmitted amplitude/power behavior.
+
+Include a note explaining that FM and PM are both angle modulation, but they do not respond identically to the same message waveform.
+
+---
+
+# 11. Spectrum visualization — qualitative introduction only
+
+This page should include a small synchronized spectrum visualization to show the effect of increasing deviation.
+
+Show:
+
+- Unmodulated carrier.
+- AM spectrum.
+- FM spectrum.
+- PM spectrum.
+
+For FM and PM, demonstrate that increasing modulation index generally produces more significant sideband components and a wider occupied spectrum.
+
+Do not turn this into a complete Bessel-function or Carson's-rule lesson, because the simulator already has a separate FM Spectrum and Bandwidth topic.
+
+Add a link or internal navigation to that existing topic for deeper analysis.
+
+All spectrum plots must be computed from the simulated waveform. Do not hardcode sideband positions or amplitudes.
+
+---
+
+# 12. Numerical readouts and live formulas
+
+Maintain and improve the existing key-readout cards.
+
+Show separate FM and PM values:
+
+| Quantity | FM | PM |
+|---|---|---|
+| Sensitivity | kf (Hz/V) | kp (rad/V) |
+| Peak phase deviation | Calculated from integral; for single tone Δf/fm | kp Am |
+| Peak frequency deviation | kf Am | (kp/2π) max|dm/dt| |
+| Single-tone modulation index | βf = Δf/fm | βp = kp Am |
+| Ideal envelope amplitude | Ac | Ac |
+
+Use appropriate units:
+
+- Frequency: Hz or kHz.
+- Phase: radians or degrees.
+- Amplitude: V.
+- Sensitivity: Hz/V or rad/V.
+
+Calculate the displayed values from the actual source signal and simulation settings.
+
+For arbitrary waveforms, make it clear when peak deviations are computed numerically over the selected observation window.
+
+Do not label a single-tone formula as a general arbitrary-waveform formula.
+
+---
+
+# 13. Controls, synchronization, and usability
+
+Preserve useful existing controls:
+
+- Sinusoid.
+- Triangle.
+- Pulse.
+- Audio.
+- Message frequency.
+- Message amplitude.
+- FM sensitivity.
+- PM sensitivity.
+- Carrier frequency.
+- Carrier amplitude.
+- Existing visualization controls.
+- Existing plot export features.
+
+Add only controls that materially improve the learning experience, especially pulse rise/fall time, display zoom, animation speed, and comparison selection.
+
+Keep the existing simulator styling, navigation, sidebar, theme, and responsive layout.
+
+Use synchronized time axes and a shared cursor across related plots.
+
+A parameter change must update all dependent values and plots using the same underlying DSP calculation.
+
+The FM and PM waveforms, instantaneous phase, instantaneous frequency, deviation readouts, phasors, and spectrum visualization must all correspond to the same underlying simulated signal.
+
+Do not create separate fabricated datasets for individual charts.
+
+Allow students to:
+
+- Pause and resume the animations.
+- Inspect a specific time.
+- Zoom into several carrier cycles.
+- Zoom out to view several message periods.
+- Compare before/after parameter changes.
+- Reset to default values.
+- Export plots where the existing application supports it.
+
+Ensure the plots remain readable on a normal laptop screen.
+
+---
+
+# 14. Technical validation
+
+Before finishing, test the following mathematical cases.
+
+**Test 1 — Unmodulated carrier**
+
+Verify constant instantaneous frequency fc, constant phase deviation zero, and constant amplitude Ac.
+
+**Test 2 — Sinusoidal FM**
+
+For m(t) = Am cos(2πfmt), verify:
+
+ΔfFM = kf Am
+
+βf = ΔfFM/fm
+
+fi,FM(t) = fc + kf Am cos(2πfmt)
+
+**Test 3 — Sinusoidal PM**
+
+Verify:
+
+βp = kp Am
+
+ΔfPM = kp Am fm
+
+fi,PM(t) = fc − kp Am fm sin(2πfmt)
+
+**Test 4 — Triangle message**
+
+Verify FM instantaneous frequency follows the triangle and PM frequency deviation follows its slope.
+
+**Test 5 — Square or pulse message**
+
+Verify FM frequency follows the message levels and PM frequency variation is concentrated around transitions when finite rise/fall time is used.
+
+**Test 6 — Sensitivity sweep**
+
+Verify increasing kf or kp changes the appropriate deviations and modulation indices.
+
+**Test 7 — Message-frequency sweep**
+
+Verify FM Δf remains constant for fixed Am and kf, whereas PM Δf increases with fm for fixed Am and kp.
+
+**Test 8 — Constant envelope**
+
+Verify the ideal FM and PM waveform amplitude remains Ac, regardless of modulation sensitivity.
+
+**Test 9 — AM comparison**
+
+Verify the AM envelope follows the message, while FM and PM envelopes remain constant.
+
+**Test 10 — Numerical stability**
+
+Check derivatives, integration, finite sampling, pulse transitions, audio input, and high-frequency settings. Avoid infinite values, NaN results, misleading plots, and aliasing.
+
+---
+
+# 15. Strict project preservation and implementation requirements
+
+Before editing:
+
+1. Inspect the current Phase and Frequency Modulation page.
+2. Inspect its existing signal-generation calculations and plot components.
+3. Identify existing controls and numerical readouts.
+4. Determine which visualizations can be extended rather than duplicated.
+5. Inspect the separate FM Generation, FM Demodulation, and FM Spectrum and Bandwidth pages.
+
+Then make focused changes to the introductory FM/PM page.
+
+Do not:
+
+- Rebuild the entire application.
+- Replace the whole simulator.
+- Delete the separate FM Generation page.
+- Delete the separate FM Demodulation page.
+- Delete the separate FM Spectrum and Bandwidth page.
+- Add generation or demodulation techniques to this introductory page.
+- Remove existing useful FM/PM controls and plots.
+- Invent incorrect instantaneous frequency formulas.
+- Confuse phase deviation with total instantaneous phase.
+- Confuse FM phase deviation with FM frequency deviation.
+- Use a single-tone equation as a general arbitrary-signal equation.
+- Present ideal discontinuity derivatives as finite ordinary values.
+- Use fabricated outputs that do not respond to the actual controls.
+
+After implementing:
+
+- Run available build and type checks.
+- Verify all formulas against the test cases above.
+- Test every message waveform.
+- Test the FM and PM sensitivity sliders.
+- Test the message frequency slider.
+- Check all plots update consistently.
+- Visually inspect the Preview.
+- Verify light and dark themes and responsive layout.
+- Ensure no existing navigation or separate topic is broken.
+- Update `/docs/STATE.md` by appending the actual changes and test results without removing earlier project history.
+
+**Do not simply explain what you would implement. Make the improvements in the existing application, test them, and report honestly which parts are complete and which remain unfinished.**
