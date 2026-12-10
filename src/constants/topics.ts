@@ -17,19 +17,9 @@ export const PROJECT_DETAILS = {
   university: 'Addis Ababa University',
   college: 'College of Technology and Built Environment',
   course: 'Communication Systems (ECEG-3174)',
-  assignment: 'Assignment 1',
-  instructor: 'Dr. Bethelehem Seifu',
-  submissionDate: 'Dec - 20 - 2026',
   logoPath: '/assets/aistudio/image_74fc28ac.png',
   description:
     'An interactive visual simulator for undergraduate Communication Systems, tracing signals, spectra, and analog modulation stage by stage from transmitter to receiver.',
-  students: [
-    { no: 1, name: 'Abdi Fufa', id: 'UGR/0161/16' },
-    { no: 2, name: 'Bader Jemal', id: 'UGR/5120/16' },
-    { no: 3, name: 'Birke Tamene', id: 'UGR/1143/16' },
-    { no: 4, name: 'Dagmawi Wondu', id: 'UGR/2089/16' },
-    { no: 5, name: 'Fiyameta Berihun', id: 'UGR/9558/16' },
-  ],
 } as const;
 
 export const TOPIC_GROUPS: TopicGroup[] = [
