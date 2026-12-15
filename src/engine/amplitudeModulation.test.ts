@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeQuarterWaveAntennaMeters,
+  evaluateConventionalAmCarrierErrors,
   evaluateConventionalAmChain,
   evaluateDsbScChain,
   evaluateSsbChain,
@@ -768,6 +769,112 @@ describe('Amplitude modulation DSP engine', () => {
     assert.ok(Math.abs(r50.lsbPowerW * 50 - r1.lsbPowerW) < 1e-4);
     assert.ok(Math.abs(r50.totalTxPowerW * 50 - r1.totalTxPowerW) < 1e-4);
     assert.ok(Math.abs(r50.formulaEfficiencyPct - r1.formulaEfficiencyPct) < 1e-4);
+  });
+
+  it('9. Conventional AM exposes real BPF responses, DC-blocked stage, and coherent comparison output', () => {
+    const sq = evaluateConventionalAmChain({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.64,
+      attenuationDb: 0,
+      noiseRmsV: 0,
+      rcTimeMs: 0.85,
+      modulatorMethod: 'square-law',
+      a1Coeff: 1.0,
+      a2Coeff: 0.32,
+    });
+    assert.equal(sq.txBpfMagResponse.length, sq.nonlinearSpecFreqHz.length);
+    assert.equal(sq.rxBpfMagResponse.length, sq.nonlinearSpecFreqHz.length);
+    assert.equal(sq.rectifiedSamples.length, 4096);
+    assert.equal(sq.rcOutSamples.length, 4096);
+    assert.equal(sq.dcBlockedSamples.length, 4096);
+    assert.equal(sq.coherentRecoveredSamples.length, 4096);
+    assert.ok(sq.coherentSinadDb > 25, `Expected clean coherent recovery, got ${sq.coherentSinadDb}`);
+
+    // DC-blocking capacitor must remove the mean pedestal
+    let meanDc = 0;
+    const i0 = Math.floor(4096 * 0.2);
+    const i1 = Math.floor(4096 * 0.85);
+    for (let i = i0; i < i1; i++) meanDc += sq.dcBlockedSamples[i];
+    meanDc /= i1 - i0;
+    assert.ok(Math.abs(meanDc) < 0.02, `Expected near-zero DC after blocking cap, got ${meanDc}`);
+  });
+
+  it('10. Carrier phase & frequency offsets: envelope is phase-insensitive while coherent scales as cos(phi) and beats under df', () => {
+    const phi60 = evaluateConventionalAmCarrierErrors({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      rcTimeMs: 0.85,
+      phaseOffsetDeg: 60,
+      freqOffsetHz: 0,
+    });
+    assert.ok(Math.abs(phi60.envPhaseAmpRatio - 1.0) < 0.04, `envPhase=${phi60.envPhaseAmpRatio}`);
+    assert.ok(Math.abs(phi60.cohPhaseAmpRatio - 0.5) < 0.05, `cohPhase=${phi60.cohPhaseAmpRatio}`);
+
+    const phi90 = evaluateConventionalAmCarrierErrors({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      rcTimeMs: 0.85,
+      phaseOffsetDeg: 90,
+      freqOffsetHz: 0,
+    });
+    assert.ok(Math.abs(phi90.envPhaseAmpRatio - 1.0) < 0.04);
+    assert.ok(Math.abs(phi90.cohPhaseAmpRatio) < 0.06, `Expected coherent null at 90 deg, got ${phi90.cohPhaseAmpRatio}`);
+
+    const phi180 = evaluateConventionalAmCarrierErrors({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      rcTimeMs: 0.85,
+      phaseOffsetDeg: 180,
+      freqOffsetHz: 0,
+    });
+    assert.ok(Math.abs(phi180.cohPhaseAmpRatio + 1.0) < 0.05, `Expected coherent inversion at 180 deg, got ${phi180.cohPhaseAmpRatio}`);
+
+    // Small df inside Rx BPF: envelope still recovers, coherent distorts via cos(2*pi*df*t)
+    const dfInBand = evaluateConventionalAmCarrierErrors({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      rcTimeMs: 0.85,
+      phaseOffsetDeg: 0,
+      freqOffsetHz: 60,
+    });
+    assert.ok(dfInBand.passbandRetentionPct > 85, `retention=${dfInBand.passbandRetentionPct}`);
+    // At Δf = +60 Hz, the carrier stays centered inside the ±175 Hz Rx BPF, while USB moves to fc+200 Hz (~−3 dB skirt)
+    assert.ok(dfInBand.envFreqAmpRatio > 0.75, `Expected strong envelope recovery inside Rx BPF, got ${dfInBand.envFreqAmpRatio}`);
+    assert.ok(Math.abs(dfInBand.cohFreqCorr) < 0.65, `Expected coherent beating degradation, got r=${dfInBand.cohFreqCorr}`);
+
+    // Large df outside Rx BPF: strong passband attenuation
+    const dfOutBand = evaluateConventionalAmCarrierErrors({
+      sourceKind: 'sinusoid',
+      messageFreqHz: 140,
+      messageAmpV: 1.0,
+      carrierAmpV: 1.8,
+      carrierHz: 3500,
+      modulationIndex: 0.6,
+      rcTimeMs: 0.85,
+      phaseOffsetDeg: 0,
+      freqOffsetHz: 950,
+    });
+    assert.ok(dfOutBand.passbandRetentionPct < 15, `Expected heavy attenuation out-of-band, got ${dfOutBand.passbandRetentionPct}%`);
   });
 });
 

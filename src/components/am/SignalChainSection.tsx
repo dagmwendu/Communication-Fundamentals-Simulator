@@ -134,6 +134,10 @@ export interface SignalChainSectionProps {
   maxSpecFreqHz: number;
   defaultSelectedId?: string;
   defaultShowAllStages?: boolean;
+  /** Optional controlled stage ID for two-way sync (e.g. with 3D model) */
+  selectedId?: string;
+  /** Optional callback invoked when user selects a stage card */
+  onSelectStage?: (stageId: string) => void;
 }
 
 export function SignalChainSection({
@@ -142,19 +146,28 @@ export function SignalChainSection({
   maxSpecFreqHz,
   defaultSelectedId,
   defaultShowAllStages = false,
+  selectedId: controlledSelectedId,
+  onSelectStage,
 }: SignalChainSectionProps) {
-  const [selectedId, setSelectedId] = useState<string>(
+  const [internalSelectedId, setInternalSelectedId] = useState<string>(
     defaultSelectedId ?? stages[1]?.id ?? stages[0]?.id ?? '',
   );
+  const activeSelectedId = controlledSelectedId ?? internalSelectedId;
+  const setSelectedId = (id: string) => {
+    if (controlledSelectedId === undefined) {
+      setInternalSelectedId(id);
+    }
+    onSelectStage?.(id);
+  };
   const [showAllStages, setShowAllStages] = useState(defaultShowAllStages);
   const [flowAnimating, setFlowAnimating] = useState(false);
   const [flowTick, setFlowTick] = useState(0);
 
   useEffect(() => {
-    if (!stages.some((s) => s.id === selectedId) && stages.length > 0) {
+    if (!stages.some((s) => s.id === activeSelectedId) && stages.length > 0) {
       setSelectedId(defaultSelectedId && stages.some((s) => s.id === defaultSelectedId) ? defaultSelectedId : stages[0].id);
     }
-  }, [stages, selectedId, defaultSelectedId]);
+  }, [stages, activeSelectedId, defaultSelectedId]);
 
   useEffect(() => {
     if (!flowAnimating || stages.length === 0) return;
@@ -169,7 +182,7 @@ export function SignalChainSection({
     return () => window.clearInterval(id);
   }, [flowAnimating, stages]);
 
-  const activeStage = stages.find((s) => s.id === selectedId) ?? stages[0];
+  const activeStage = stages.find((s) => s.id === activeSelectedId) ?? stages[0];
   if (!activeStage) return null;
 
   const gridColsClass =

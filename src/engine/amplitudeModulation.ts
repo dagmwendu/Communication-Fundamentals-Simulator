@@ -409,6 +409,17 @@ export interface ConventionalAmResult {
   cubicThirdHarmonicAmpV: number;
   switchingDutyCycle: number;
   switchingFourierCoeffs: { a0: number; a1: number; a2: number; a3: number; a5: number };
+  // Real intermediate circuit-node signals & filter responses for schematic/inspector views
+  txBpfMagResponse: Float32Array;
+  rxBpfMagResponse: Float32Array;
+  rxBpfHalfBwHz: number;
+  rectifiedSamples: Float32Array;
+  rcOutSamples: Float32Array;
+  dcBlockedSamples: Float32Array;
+  coherentMixedSamples: Float32Array;
+  coherentRecoveredSamples: Float32Array;
+  coherentSinadDb: number;
+  coherentGainRatio: number;
 }
 
 function applyCausalBiquadLowpass(
@@ -751,13 +762,61 @@ export function evaluateConventionalAmChain(options: {
     // 4th-order causal Butterworth audio/smoothing filter (avoids circular FFT wraparound & rejects fc ripple)
     const lp1 = applyCausalBiquadLowpass(acOnly, sampleRateHz, postRcLpHz);
     const recovered = applyCausalBiquadLowpass(lp1, sampleRateHz, postRcLpHz);
-    return { rect, rcOut, recovered };
+    return { rect, rcOut, acOnly, recovered };
   };
 
-  const { rect: rectifiedSamples, rcOut: rcOutSamples, recovered: recoveredSamples } =
-    runEnvelopeDetector(rxRfSamples);
+  const {
+    rect: rectifiedSamples,
+    rcOut: rcOutSamples,
+    acOnly: dcBlockedSamples,
+    recovered: recoveredSamples,
+  } = runEnvelopeDetector(rxRfSamples);
   const { recovered: cleanRecoveredSamples } =
     noiseRmsV > 1e-6 ? runEnvelopeDetector(rxRfSigOnly) : { recovered: recoveredSamples };
+
+  // Actual TX and RX BPF magnitude responses on the exact FFT frequency bins
+  const txBpfMagResponse = new Float32Array(nonlinearSpec.freqHz.length);
+  const rxBpfMagResponse = new Float32Array(nonlinearSpec.freqHz.length);
+  for (let k = 0; k < nonlinearSpec.freqHz.length; k++) {
+    const f = nonlinearSpec.freqHz[k];
+    const dTx = Math.abs(Math.abs(f) - carrierHz) / bpfHalfBw;
+    txBpfMagResponse[k] = modulatorMethod === 'direct' ? 1 : 1 / Math.sqrt(1 + Math.pow(dTx, 8));
+    rxBpfMagResponse[k] = bpFilter(f).re;
+  }
+
+  // Real Synchronous (Coherent) Detector running on exact rxRfSamples (comparison architecture)
+  const cohGainRestore =
+    peakMsg / Math.max(1e-4, effectiveCarrierAmp * attenLinear * Math.max(0.05, effectiveMu));
+  const coherentMixedSamples = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    coherentMixedSamples[i] = rxRfSamples[i] * 2 * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
+  }
+  const cohLpHz = Math.min(carrierHz * 0.6, Math.max(msgBwHz * 1.4, messageFreqHz * 1.6));
+  const cohLpf = applyFrequencyDomainFilter(coherentMixedSamples, sampleRateHz, (f) => {
+    const af = Math.abs(f);
+    return { re: 1 / Math.sqrt(1 + Math.pow(af / cohLpHz, 8)), im: 0 };
+  });
+  let cohMean = 0;
+  for (let i = steadyStart; i < steadyEnd; i++) cohMean += cohLpf[i];
+  cohMean /= Math.max(1, steadyEnd - steadyStart);
+  const coherentRecoveredSamples = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    coherentRecoveredSamples[i] = (cohLpf[i] - cohMean) * cohGainRestore;
+  }
+  let cohDot = 0;
+  let cohMm = 0;
+  let cohRr = 0;
+  for (let i = steadyStart; i < steadyEnd; i++) {
+    cohDot += rawMsg[i] * coherentRecoveredSamples[i];
+    cohMm += rawMsg[i] * rawMsg[i];
+    cohRr += coherentRecoveredSamples[i] * coherentRecoveredSamples[i];
+  }
+  const cohRho = cohMm > 1e-12 && cohRr > 1e-12 ? Math.max(-0.99999, Math.min(0.99999, cohDot / Math.sqrt(cohMm * cohRr))) : 0;
+  const coherentGainRatio = cohMm > 1e-12 ? cohDot / cohMm : 0;
+  const coherentSinadDb =
+    cohRho > 0
+      ? 10 * Math.log10((cohRho * cohRho) / Math.max(1e-12, 1 - cohRho * cohRho))
+      : -20;
 
   // Measure trapezoid height (|env|) and signed algebraic mu inside interior steady window
   let hAbsMax = 0;
@@ -1191,6 +1250,274 @@ export function evaluateConventionalAmChain(options: {
     cubicThirdHarmonicAmpV,
     switchingDutyCycle,
     switchingFourierCoeffs,
+    txBpfMagResponse,
+    rxBpfMagResponse,
+    rxBpfHalfBwHz: rxPassHalfBw,
+    rectifiedSamples,
+    rcOutSamples,
+    dcBlockedSamples,
+    coherentMixedSamples,
+    coherentRecoveredSamples,
+    coherentSinadDb,
+    coherentGainRatio,
+  };
+}
+
+export interface ConventionalAmCarrierErrorResult {
+  sampleRateHz: number;
+  timeAxisSec: Float32Array;
+  freqHz: Float32Array;
+  originalAmSamples: Float32Array;
+  originalEnvelope: Float32Array;
+  phaseShiftRxSamples: Float32Array;
+  phaseShiftEnvelope: Float32Array;
+  freqOffsetRxSamples: Float32Array;
+  freqOffsetFilteredSamples: Float32Array;
+  freqOffsetEnvelope: Float32Array;
+  idealSpecMagV: Float32Array;
+  shiftedSpecMagV: Float32Array;
+  rxBpfMagResponse: Float32Array;
+  envOutIdeal: Float32Array;
+  envOutPhaseShift: Float32Array;
+  envOutFreqOffset: Float32Array;
+  cohOutIdeal: Float32Array;
+  cohOutPhaseShift: Float32Array;
+  cohOutFreqOffset: Float32Array;
+  envPhaseAmpRatio: number;
+  cohPhaseAmpRatio: number;
+  cohPhaseTheoryCos: number;
+  envFreqAmpRatio: number;
+  cohFreqCorr: number;
+  passbandRetentionPct: number;
+  rxBpfHalfBwHz: number;
+  rxCenterHz: number;
+}
+
+/**
+ * Evaluates constant carrier phase offset (phi) and carrier frequency offset (Delta f)
+ * on Conventional AM reception — strictly separated from intrinsic AM modulation.
+ * Compares passive diode envelope detection vs synchronous coherent detection on the
+ * exact same received signal models and Rx front-end bandpass filter.
+ */
+export function evaluateConventionalAmCarrierErrors(options: {
+  sourceKind: AmSourceKind;
+  messageFreqHz: number;
+  messageAmpV: number;
+  carrierAmpV: number;
+  carrierHz: number;
+  modulationIndex: number;
+  rcTimeMs: number;
+  phaseOffsetDeg: number;
+  freqOffsetHz: number;
+  customAudioSamples?: Float32Array | null;
+  customAudioSampleRateHz?: number;
+  audioBandwidthHz?: number;
+}): ConventionalAmCarrierErrorResult {
+  const {
+    sourceKind,
+    messageFreqHz,
+    messageAmpV,
+    carrierAmpV,
+    carrierHz,
+    modulationIndex,
+    rcTimeMs,
+    phaseOffsetDeg,
+    freqOffsetHz,
+    customAudioSamples = null,
+    customAudioSampleRateHz,
+    audioBandwidthHz = 900,
+  } = options;
+
+  const n = 2048;
+  const maxCarrierReach = carrierHz + Math.abs(freqOffsetHz) + Math.max(messageFreqHz * 4, 800);
+  const sampleRateHz = planSampleRateHz(maxCarrierReach, 5.5, 65536);
+  const dt = 1 / sampleRateHz;
+  const timeAxisSec = new Float32Array(n);
+  for (let i = 0; i < n; i++) timeAxisSec[i] = i * dt;
+
+  const { samples: rawMsg, bandwidthHz: msgBwHz } = buildSourceSamples({
+    sourceKind,
+    sampleCount: n,
+    sampleRateHz,
+    messageFreqHz,
+    messageAmpV,
+    customAudioSamples,
+    customAudioSampleRateHz,
+    audioBandwidthHz,
+    cosineSinusoid: true,
+  });
+
+  let peakMsg = 1e-6;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(rawMsg[i]);
+    if (a > peakMsg) peakMsg = a;
+  }
+  const normMsg = new Float32Array(n);
+  for (let i = 0; i < n; i++) normMsg[i] = rawMsg[i] / peakMsg;
+
+  const phiRad = (phaseOffsetDeg * Math.PI) / 180;
+  const fShifted = Math.max(200, carrierHz + freqOffsetHz);
+
+  const originalAmSamples = new Float32Array(n);
+  const originalEnvelope = new Float32Array(n);
+  const phaseShiftRxSamples = new Float32Array(n);
+  const phaseShiftEnvelope = new Float32Array(n);
+  const freqOffsetRxSamples = new Float32Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const t = timeAxisSec[i];
+    const envSigned = carrierAmpV * (1 + modulationIndex * normMsg[i]);
+    originalEnvelope[i] = Math.abs(envSigned);
+    phaseShiftEnvelope[i] = Math.abs(envSigned);
+    originalAmSamples[i] = envSigned * Math.cos(2 * Math.PI * carrierHz * t);
+    phaseShiftRxSamples[i] = envSigned * Math.cos(2 * Math.PI * carrierHz * t + phiRad);
+    freqOffsetRxSamples[i] = envSigned * Math.cos(2 * Math.PI * fShifted * t + phiRad);
+  }
+
+  // Fixed receiver front-end BPF centered at nominal fc
+  const rxBpfHalfBwHz = Math.max(msgBwHz * 1.22, messageFreqHz * 1.25);
+  const bpFilter = (f: number) => {
+    const d = Math.abs(Math.abs(f) - carrierHz) / rxBpfHalfBwHz;
+    return { re: 1 / Math.sqrt(1 + Math.pow(d, 8)), im: 0 };
+  };
+
+  const idealFiltered = applyFrequencyDomainFilter(originalAmSamples, sampleRateHz, bpFilter);
+  const phaseFiltered = applyFrequencyDomainFilter(phaseShiftRxSamples, sampleRateHz, bpFilter);
+  const freqOffsetFilteredSamples = applyFrequencyDomainFilter(freqOffsetRxSamples, sampleRateHz, bpFilter);
+
+  // Measure analytic envelope of filtered frequency-shifted RF signal
+  const hBuf = new Float32Array(n);
+  const wRe = new Float32Array(n);
+  const wIm = new Float32Array(n);
+  computeHilbertTransform(freqOffsetFilteredSamples, hBuf, wRe, wIm);
+  const freqOffsetEnvelope = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    freqOffsetEnvelope[i] = Math.hypot(freqOffsetFilteredSamples[i], hBuf[i]);
+  }
+
+  const rcSec = Math.max(1e-5, rcTimeMs * 1e-3);
+  const decay = Math.exp(-dt / rcSec);
+  const steadyStart = Math.floor(n * 0.2);
+  const steadyEnd = Math.floor(n * 0.85);
+  const gainRestore = peakMsg / Math.max(1e-4, carrierAmpV * Math.max(0.05, modulationIndex));
+  const postRcLpHz = Math.max(msgBwHz * 2.0, carrierHz * 0.45);
+  const cohLpHz = Math.min(carrierHz * 0.6, Math.max(msgBwHz * 1.4, messageFreqHz * 1.6));
+
+  const runEnv = (rfIn: Float32Array): Float32Array => {
+    const rcOut = new Float32Array(n);
+    let vc = Math.max(0, rfIn[0]);
+    for (let i = 0; i < n; i++) {
+      const vin = rfIn[i] > 0 ? rfIn[i] : 0;
+      vc = vin >= vc ? vin : vc * decay;
+      rcOut[i] = vc;
+    }
+    let mean = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) mean += rcOut[i];
+    mean /= Math.max(1, steadyEnd - steadyStart);
+    const ac = new Float32Array(n);
+    for (let i = 0; i < n; i++) ac[i] = (rcOut[i] - mean) * gainRestore;
+    const lp1 = applyCausalBiquadLowpass(ac, sampleRateHz, postRcLpHz);
+    return applyCausalBiquadLowpass(lp1, sampleRateHz, postRcLpHz);
+  };
+
+  const runCoh = (rfIn: Float32Array): Float32Array => {
+    const mixed = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      mixed[i] = rfIn[i] * 2 * Math.cos(2 * Math.PI * carrierHz * timeAxisSec[i]);
+    }
+    const lp = applyFrequencyDomainFilter(mixed, sampleRateHz, (f) => ({
+      re: 1 / Math.sqrt(1 + Math.pow(Math.abs(f) / cohLpHz, 8)),
+      im: 0,
+    }));
+    let mean = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) mean += lp[i];
+    mean /= Math.max(1, steadyEnd - steadyStart);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = (lp[i] - mean) * gainRestore;
+    return out;
+  };
+
+  const envOutIdeal = runEnv(idealFiltered);
+  const envOutPhaseShift = runEnv(phaseFiltered);
+  const envOutFreqOffset = runEnv(freqOffsetFilteredSamples);
+
+  const cohOutIdeal = runCoh(idealFiltered);
+  const cohOutPhaseShift = runCoh(phaseFiltered);
+  const cohOutFreqOffset = runCoh(freqOffsetFilteredSamples);
+
+  // Measure amplitude scaling ratios vs ideal recovered output
+  const rms = (arr: Float32Array) => {
+    let s = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) s += arr[i] * arr[i];
+    return Math.sqrt(s / Math.max(1, steadyEnd - steadyStart));
+  };
+  const signedProj = (ref: Float32Array, test: Float32Array) => {
+    let dot = 0;
+    let rr = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) {
+      dot += ref[i] * test[i];
+      rr += ref[i] * ref[i];
+    }
+    return rr > 1e-12 ? dot / rr : 0;
+  };
+  const corr = (ref: Float32Array, test: Float32Array) => {
+    let dot = 0;
+    let rr = 0;
+    let tt = 0;
+    for (let i = steadyStart; i < steadyEnd; i++) {
+      dot += ref[i] * test[i];
+      rr += ref[i] * ref[i];
+      tt += test[i] * test[i];
+    }
+    return rr > 1e-12 && tt > 1e-12 ? dot / Math.sqrt(rr * tt) : 0;
+  };
+
+  const envIdealRms = Math.max(1e-6, rms(envOutIdeal));
+  const envPhaseAmpRatio = rms(envOutPhaseShift) / envIdealRms;
+  const envFreqAmpRatio = rms(envOutFreqOffset) / envIdealRms;
+  const cohPhaseAmpRatio = signedProj(cohOutIdeal, cohOutPhaseShift);
+  const cohPhaseTheoryCos = Math.cos(phiRad);
+  const cohFreqCorr = corr(cohOutIdeal, cohOutFreqOffset);
+
+  const prePow = Math.max(1e-9, computeSamplePowerW(freqOffsetRxSamples.slice(steadyStart, steadyEnd)));
+  const postPow = computeSamplePowerW(freqOffsetFilteredSamples.slice(steadyStart, steadyEnd));
+  const passbandRetentionPct = Math.max(0, Math.min(100, (postPow / prePow) * 100));
+
+  const idealSpec = computeStageSpectrum(originalAmSamples, sampleRateHz);
+  const shiftedSpec = computeStageSpectrum(freqOffsetRxSamples, sampleRateHz);
+  const rxBpfMagResponse = new Float32Array(idealSpec.freqHz.length);
+  for (let k = 0; k < idealSpec.freqHz.length; k++) {
+    rxBpfMagResponse[k] = bpFilter(idealSpec.freqHz[k]).re;
+  }
+
+  return {
+    sampleRateHz,
+    timeAxisSec,
+    freqHz: idealSpec.freqHz,
+    originalAmSamples,
+    originalEnvelope,
+    phaseShiftRxSamples,
+    phaseShiftEnvelope,
+    freqOffsetRxSamples,
+    freqOffsetFilteredSamples,
+    freqOffsetEnvelope,
+    idealSpecMagV: idealSpec.magV,
+    shiftedSpecMagV: shiftedSpec.magV,
+    rxBpfMagResponse,
+    envOutIdeal,
+    envOutPhaseShift,
+    envOutFreqOffset,
+    cohOutIdeal,
+    cohOutPhaseShift,
+    cohOutFreqOffset,
+    envPhaseAmpRatio,
+    cohPhaseAmpRatio,
+    cohPhaseTheoryCos,
+    envFreqAmpRatio,
+    cohFreqCorr,
+    passbandRetentionPct,
+    rxBpfHalfBwHz,
+    rxCenterHz: carrierHz,
   };
 }
 

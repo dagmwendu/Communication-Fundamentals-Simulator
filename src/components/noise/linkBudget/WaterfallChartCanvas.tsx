@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { getPlotPalette } from '../../../constants/palette';
 import type { WaterfallStep } from '../../../engine/channelLinkBudget';
 import { PlotFrame } from '../../plots/PlotFrame';
-import { drawCartesianFrame, drawLegend, drawMarkersAndCrosshair } from '../../plots/plotCanvasUtils';
+import { drawCartesianFrame, drawMarkersAndCrosshair } from '../../plots/plotCanvasUtils';
 
 export interface WaterfallChartCanvasProps {
   title?: string;
@@ -149,7 +149,10 @@ export function WaterfallChartCanvas({
             step.kind === 'base' || step.kind === 'total'
               ? `${step.endDbm.toFixed(1)}`
               : `${step.deltaDb >= 0 ? '+' : ''}${step.deltaDb.toFixed(1)}`;
-          const labelAbove = step.kind === 'base' || step.deltaDb >= 0 || step.kind === 'total';
+          const labelAbove =
+            step.kind === 'total'
+              ? step.endDbm >= 0
+              : step.kind === 'base' || step.deltaDb >= 0;
           const textY = labelAbove ? Math.max(margin.top + 12, topY - 4) : Math.min(margin.top + plotH - 4, topY + rectH + 11);
           ctx2d.textBaseline = 'alphabetic';
           ctx2d.fillText(deltaLabel, cx, textY);
@@ -170,18 +173,36 @@ export function WaterfallChartCanvas({
         });
 
         if (leg) {
-          drawLegend(
-            ctx2d,
-            [
-              { label: 'TX Base (Pt)', color: baseColor },
-              { label: 'Gain (+dB)', color: gainColor },
-              { label: 'Loss (-dB)', color: lossColor },
-              { label: 'Final Pr (dBm)', color: totalColor },
-            ],
-            margin.left + plotW - 8,
-            margin.top + 8,
-            palette,
-          );
+          const items = [
+            { label: 'TX Base', color: baseColor },
+            { label: 'Gain', color: gainColor },
+            { label: 'Loss', color: lossColor },
+            { label: 'Final Pr', color: totalColor },
+          ];
+          ctx2d.font = '500 10.5px "DM Sans", system-ui, sans-serif';
+          const swatchW = 12;
+          const gapItem = 12;
+          const itemWidths = items.map((it) => swatchW + 4 + ctx2d.measureText(it.label).width);
+          const totalW = itemWidths.reduce((a, b) => a + b, 0) + gapItem * (items.length - 1) + 14;
+          const boxH = 22;
+          const startX = margin.left + plotW - totalW - 6;
+          const startY = margin.top + 6;
+          ctx2d.fillStyle = palette.background;
+          ctx2d.globalAlpha = 0.9;
+          ctx2d.fillRect(startX, startY, totalW, boxH);
+          ctx2d.globalAlpha = 1;
+          ctx2d.strokeStyle = palette.grid;
+          ctx2d.strokeRect(startX + 0.5, startY + 0.5, totalW, boxH);
+          let curX = startX + 7;
+          items.forEach((it, i) => {
+            ctx2d.fillStyle = it.color;
+            ctx2d.fillRect(curX, startY + 7, swatchW, 8);
+            ctx2d.fillStyle = palette.text;
+            ctx2d.textAlign = 'left';
+            ctx2d.textBaseline = 'middle';
+            ctx2d.fillText(it.label, curX + swatchW + 4, startY + boxH / 2);
+            curX += itemWidths[i] + gapItem;
+          });
         }
 
         drawMarkersAndCrosshair(

@@ -470,8 +470,8 @@ export function ChannelLinkBudgetPage() {
               </div>
               <div className="rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-3">
                 <div className="text-[11px] text-[var(--text-muted)]">D. Multipath &amp; Shadowing</div>
-                <div className="mt-1 text-base font-bold font-mono tabular-nums text-[var(--text-primary)]">
-                  −{params.shadowingLossDb.toFixed(1)} dB / {data.instantaneousMultipathGainDb >= 0 ? '+' : ''}
+                <div className="mt-1 text-sm font-bold font-mono tabular-nums whitespace-nowrap text-[var(--text-primary)]">
+                  −{params.shadowingLossDb.toFixed(1)} / {data.instantaneousMultipathGainDb >= 0 ? '+' : ''}
                   {data.instantaneousMultipathGainDb.toFixed(2)} dB
                 </div>
                 <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
@@ -960,7 +960,7 @@ export function ChannelLinkBudgetPage() {
                     height={225}
                   />
                   <TheoryCurvePlot
-                    title="FSPL vs Carrier Frequency (MHz)"
+                    title="FSPL vs Frequency (MHz)"
                     xLabel="Carrier Frequency fc (MHz)"
                     yLabel="FSPL (dB)"
                     xUnit="MHz"

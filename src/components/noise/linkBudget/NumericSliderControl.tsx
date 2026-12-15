@@ -52,7 +52,7 @@ export function NumericSliderControl({
             value={Number(value.toFixed(decimals))}
             onChange={(e) => handleNumericChange(e.target.value)}
             aria-label={`${label} numeric input`}
-            className="w-20 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+            className="w-20 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-600 bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
           />
           <span className="text-[11px] font-mono text-[var(--text-muted)] w-10 text-left">
             {unit}

@@ -61,10 +61,10 @@ export function computeNiceTicks(min: number, max: number, targetCount = 6): num
 export function formatEngineeringNumber(val: number): string {
   const abs = Math.abs(val);
   if (abs === 0) return '0';
-  if (abs >= 1e6) return `${(val / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${(val / 1e3).toFixed(2)}k`;
-  if (abs >= 10) return val.toFixed(1);
-  if (abs >= 1) return val.toFixed(2);
+  if (abs >= 1e6) return `${Number((val / 1e6).toFixed(2))}M`;
+  if (abs >= 1e3) return `${Number((val / 1e3).toFixed(2))}k`;
+  if (abs >= 10) return Number(val.toFixed(1)).toString();
+  if (abs >= 1) return Number(val.toFixed(2)).toString();
   if (abs >= 0.01) return val.toFixed(3);
   return val.toExponential(1);
 }
@@ -108,13 +108,15 @@ export function drawCartesianFrame(
     ctx.fillText(displayTitle, margin.left, 8);
   }
 
-  const xTicks = options?.hideXTicks ? [] : computeNiceTicks(viewport.xMin, viewport.xMax, 6);
+  const xTargetCount = Math.max(3, Math.min(6, Math.floor(plotW / 68)));
+  const xTicks = options?.hideXTicks ? [] : computeNiceTicks(viewport.xMin, viewport.xMax, xTargetCount);
   const yTicks = computeNiceTicks(viewport.yMin, viewport.yMax, 5);
 
   ctx.lineWidth = 1;
   ctx.font = '400 11px "IBM Plex Mono", monospace';
 
-  // Gridlines & ticks
+  // Gridlines & ticks (skip crowded x labels while preserving gridlines)
+  let lastXLabelRight = -Infinity;
   for (const xt of xTicks) {
     const px = Math.round(toPx(xt)) + 0.5;
     if (px < margin.left || px > margin.left + plotW) continue;
@@ -124,10 +126,16 @@ export function drawCartesianFrame(
     ctx.lineTo(px, margin.top + plotH);
     ctx.stroke();
 
-    ctx.fillStyle = palette.mutedText;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(formatEngineeringNumber(xt), px, margin.top + plotH + 6);
+    const labelText = formatEngineeringNumber(xt);
+    const labelW = ctx.measureText(labelText).width;
+    const labelLeft = px - labelW / 2;
+    if (labelLeft >= lastXLabelRight + 8) {
+      ctx.fillStyle = palette.mutedText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(labelText, px, margin.top + plotH + 6);
+      lastXLabelRight = px + labelW / 2;
+    }
   }
 
   for (const yt of yTicks) {
