@@ -68,7 +68,282 @@ export interface WholeSystemAudioParams {
   /** Normalized channel bandwidth factor (0.2 .. 1.0 of scheme RF bandwidth) */
   channelBwFactor: number;
   customAudioSamples?: Float32Array | null;
+  /** True sample rate of customAudioSamples in Hz (defaults to 44100 if omitted) */
+  customAudioSampleRateHz?: number;
+  /** Optional live playback cursor in seconds to display the currently playing audio slice */
+  audioCursorSec?: number;
   seed?: number;
+}
+
+// =========================================================================
+// PURE REAL-TIME AUDIO & VIDEO HELPERS (shared with useDualAudioPlayer)
+// =========================================================================
+
+/**
+ * Remove DC offset and normalize peak amplitude safely without distorting silence.
+ */
+export function normalizeAudioPeak(samples: Float32Array, targetPeak = 0.9): Float32Array {
+  const n = samples.length;
+  const out = new Float32Array(n);
+  if (n === 0) return out;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += samples[i];
+  const mean = sum / n;
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const v = samples[i] - mean;
+    out[i] = v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+  }
+  if (peak < 1e-6) return out;
+  const gain = Math.min(20, targetPeak / peak);
+  for (let i = 0; i < n; i++) out[i] *= gain;
+  return out;
+}
+
+/**
+ * Sample an audio buffer at fractional index using linear interpolation with optional wrap.
+ */
+export function sampleLinear(
+  samples: Float32Array,
+  pos: number,
+  wrap = true,
+): number {
+  const len = samples.length;
+  if (len === 0) return 0;
+  if (len === 1) return samples[0];
+  let p = pos;
+  if (wrap) {
+    p = ((p % len) + len) % len;
+  } else {
+    p = Math.max(0, Math.min(len - 1, p));
+  }
+  const i0 = Math.floor(p);
+  const i1 = wrap ? (i0 + 1) % len : Math.min(len - 1, i0 + 1);
+  const frac = p - i0;
+  return samples[i0] * (1 - frac) + samples[i1] * frac;
+}
+
+/**
+ * Resample a mono buffer cleanly via linear interpolation between arbitrary sample rates.
+ */
+export function resampleLinear(
+  samples: Float32Array,
+  srcRateHz: number,
+  dstRateHz: number,
+): Float32Array {
+  if (samples.length === 0) return new Float32Array(0);
+  const safeSrc = Math.max(1000, srcRateHz);
+  const safeDst = Math.max(1000, dstRateHz);
+  if (Math.abs(safeSrc - safeDst) < 1e-3) {
+    return new Float32Array(samples);
+  }
+  const ratio = safeSrc / safeDst;
+  const outLen = Math.max(1, Math.round(samples.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    out[i] = sampleLinear(samples, i * ratio, false);
+  }
+  return out;
+}
+
+export interface BiquadState {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+  z1: number;
+  z2: number;
+  cutoffHz: number;
+  sampleRateHz: number;
+}
+
+/**
+ * RBJ 2nd-order Butterworth low-pass biquad filter coefficients for a given sample rate & cutoff.
+ */
+export function createBiquadLowpass(
+  sampleRateHz: number,
+  cutoffHz: number,
+  q = Math.SQRT1_2,
+): BiquadState {
+  const fs = Math.max(2000, sampleRateHz);
+  const fc = Math.max(60, Math.min(fs * 0.45, cutoffHz));
+  const w0 = (2 * Math.PI * fc) / fs;
+  const cosW0 = Math.cos(w0);
+  const sinW0 = Math.sin(w0);
+  const alpha = sinW0 / (2 * Math.max(0.25, q));
+  const a0 = 1 + alpha;
+  return {
+    b0: ((1 - cosW0) * 0.5) / a0,
+    b1: (1 - cosW0) / a0,
+    b2: ((1 - cosW0) * 0.5) / a0,
+    a1: (-2 * cosW0) / a0,
+    a2: (1 - alpha) / a0,
+    z1: 0,
+    z2: 0,
+    cutoffHz: fc,
+    sampleRateHz: fs,
+  };
+}
+
+export function updateBiquadLowpass(
+  state: BiquadState,
+  sampleRateHz: number,
+  cutoffHz: number,
+  q = Math.SQRT1_2,
+): void {
+  const fs = Math.max(2000, sampleRateHz);
+  const fc = Math.max(60, Math.min(fs * 0.45, cutoffHz));
+  if (Math.abs(fc - state.cutoffHz) < 1 && Math.abs(fs - state.sampleRateHz) < 1) return;
+  const w0 = (2 * Math.PI * fc) / fs;
+  const cosW0 = Math.cos(w0);
+  const sinW0 = Math.sin(w0);
+  const alpha = sinW0 / (2 * Math.max(0.25, q));
+  const a0 = 1 + alpha;
+  state.b0 = ((1 - cosW0) * 0.5) / a0;
+  state.b1 = (1 - cosW0) / a0;
+  state.b2 = ((1 - cosW0) * 0.5) / a0;
+  state.a1 = (-2 * cosW0) / a0;
+  state.a2 = (1 - alpha) / a0;
+  state.cutoffHz = fc;
+  state.sampleRateHz = fs;
+}
+
+/** Transposed Direct Form II single-sample step (numerically stable for real-time audio). */
+export function stepBiquad(state: BiquadState, x: number): number {
+  const y = state.b0 * x + state.z1;
+  state.z1 = state.b1 * x - state.a1 * y + state.z2;
+  state.z2 = state.b2 * x - state.a2 * y;
+  return y;
+}
+
+export function applyBiquadLowpass(
+  samples: Float32Array,
+  sampleRateHz: number,
+  cutoffHz: number,
+  q = Math.SQRT1_2,
+): Float32Array {
+  const st = createBiquadLowpass(sampleRateHz, cutoffHz, q);
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = stepBiquad(st, samples[i]);
+  }
+  return out;
+}
+
+export interface HilbertShiftProcessor {
+  coeffs: Float32Array;
+  delayLine: Float32Array;
+  writeIdx: number;
+  half: number;
+  phaseRad: number;
+}
+
+/**
+ * Odd-length Blackman-windowed FIR Hilbert transformer for real-time SSB LO frequency shift:
+ *   y[n] = x_d[n] * cos(2*pi*df*n/fs) - x_hilb[n] * sin(2*pi*df*n/fs)
+ * Note: shifts positive frequencies upward by +shiftHz without altering the envelope of tones.
+ */
+export function createHilbertShiftProcessor(tapCount = 47): HilbertShiftProcessor {
+  const n = tapCount % 2 === 1 ? tapCount : tapCount + 1;
+  const half = (n - 1) >> 1;
+  const coeffs = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const m = k - half;
+    if (m === 0 || m % 2 === 0) {
+      coeffs[k] = 0;
+    } else {
+      const h = 2 / (Math.PI * m);
+      const w =
+        0.42 -
+        0.5 * Math.cos((2 * Math.PI * k) / (n - 1)) +
+        0.08 * Math.cos((4 * Math.PI * k) / (n - 1));
+      coeffs[k] = h * w;
+    }
+  }
+  return {
+    coeffs,
+    delayLine: new Float32Array(n),
+    writeIdx: 0,
+    half,
+    phaseRad: 0,
+  };
+}
+
+export function stepHilbertShift(
+  proc: HilbertShiftProcessor,
+  x: number,
+  sampleRateHz: number,
+  shiftHz: number,
+): number {
+  const n = proc.coeffs.length;
+  proc.delayLine[proc.writeIdx] = x;
+
+  // Aligned dry sample at exact group delay `half`
+  const delayedIdx = (proc.writeIdx - proc.half + n) % n;
+  const xDelayed = proc.delayLine[delayedIdx];
+
+  if (Math.abs(shiftHz) < 0.25) {
+    proc.writeIdx = (proc.writeIdx + 1) % n;
+    return xDelayed;
+  }
+
+  let xHat = 0;
+  // Convolve odd taps around center delay
+  for (let k = 0; k < n; k++) {
+    const c = proc.coeffs[k];
+    if (c === 0) continue;
+    const idx = (proc.writeIdx - k + n) % n;
+    xHat += c * proc.delayLine[idx];
+  }
+
+  proc.writeIdx = (proc.writeIdx + 1) % n;
+  proc.phaseRad += (2 * Math.PI * shiftHz) / Math.max(1000, sampleRateHz);
+  if (proc.phaseRad > Math.PI * 2) proc.phaseRad -= Math.PI * 2;
+  else if (proc.phaseRad < -Math.PI * 2) proc.phaseRad += Math.PI * 2;
+
+  return xDelayed * Math.cos(proc.phaseRad) - xHat * Math.sin(proc.phaseRad);
+}
+
+/**
+ * Batch SSB frequency shift (used by unit tests & offline analysis).
+ */
+export function hilbertShiftAudio(
+  samples: Float32Array,
+  sampleRateHz: number,
+  shiftHz: number,
+  tapCount = 63,
+): Float32Array {
+  const proc = createHilbertShiftProcessor(tapCount);
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = stepHilbertShift(proc, samples[i], sampleRateHz, shiftHz);
+  }
+  return out;
+}
+
+/**
+ * Compute aspect-ratio-preserving destination rectangle (contain / letterbox) for video frame capture.
+ */
+export function computeAspectFitRect(
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): { dx: number; dy: number; dw: number; dh: number } {
+  const sw = Math.max(1, srcW);
+  const sh = Math.max(1, srcH);
+  const scale = Math.min(dstW / sw, dstH / sh);
+  const dw = sw * scale;
+  const dh = sh * scale;
+  return {
+    dx: (dstW - dw) * 0.5,
+    dy: (dstH - dh) * 0.5,
+    dw,
+    dh,
+  };
 }
 
 export interface WholeSystemAudioResult {
@@ -177,8 +452,42 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
     noiseRmsV,
     channelBwFactor,
     customAudioSamples = null,
+    customAudioSampleRateHz = 44100,
+    audioCursorSec,
     seed = 707,
   } = params;
+
+  // When a live playback cursor is provided on a real audio buffer, slice a local active window
+  // around the cursor so the oscilloscope plots follow the audio in real time.
+  let effectiveCustomAudio: Float32Array | null = customAudioSamples;
+  const effectiveCustomFs = Math.max(4000, customAudioSampleRateHz || 44100);
+  if (
+    sourceKind === 'audio-file' &&
+    customAudioSamples &&
+    customAudioSamples.length > 0 &&
+    audioCursorSec !== undefined &&
+    Number.isFinite(audioCursorSec)
+  ) {
+    const winLen = Math.min(customAudioSamples.length, Math.max(512, Math.round(effectiveCustomFs * 0.08)));
+    const startIdx =
+      ((Math.floor(audioCursorSec * effectiveCustomFs) % customAudioSamples.length) +
+        customAudioSamples.length) %
+      customAudioSamples.length;
+    const sliced = new Float32Array(winLen);
+    for (let i = 0; i < winLen; i++) {
+      sliced[i] = customAudioSamples[(startIdx + i) % customAudioSamples.length];
+    }
+    effectiveCustomAudio = sliced;
+  }
+
+  // Downstream evaluators other than AM assume 44.1 kHz custom audio sample rate,
+  // so resample cleanly whenever the source buffer uses a different rate (e.g. 22.05 / 48 kHz).
+  const audioAt44k =
+    sourceKind === 'audio-file' && effectiveCustomAudio && effectiveCustomAudio.length > 0
+      ? Math.abs(effectiveCustomFs - 44100) < 1
+        ? effectiveCustomAudio
+        : resampleLinear(effectiveCustomAudio, effectiveCustomFs, 44100)
+      : effectiveCustomAudio;
 
   const carrierAmpV = 1.0;
   let sampleRateHz = 32768;
@@ -194,11 +503,17 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
   let activeMsgBwHz = messageFreqHz;
 
   if (scheme === 'AM') {
-    const maxToneHz = messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
+    const maxToneHz =
+      sourceKind === 'audio-file'
+        ? 1000
+        : messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
     const muSafe = Math.min(0.95, Math.max(0.15, amModIndex));
     const rcUpperMs = (Math.sqrt(Math.max(0.05, 1 - muSafe * muSafe)) / (muSafe * 2 * Math.PI * Math.max(120, maxToneHz))) * 1000;
     const rcLowerMs = (1 / Math.max(1000, carrierHz)) * 1000;
-    const optimalRcMs = Math.max(rcLowerMs * 2.5, Math.min(rcUpperMs * 0.85, 0.35));
+    const optimalRcMs =
+      sourceKind === 'audio-file'
+        ? Math.max(rcLowerMs * 0.95, Math.min(rcUpperMs * 0.9, 0.22))
+        : Math.max(rcLowerMs * 2.5, Math.min(rcUpperMs * 0.85, 0.35));
     const res = evaluateConventionalAmChain({
       sourceKind,
       messageFreqHz,
@@ -211,7 +526,8 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
       rcTimeMs: optimalRcMs,
       modulatorMethod: 'direct',
       seed,
-      customAudioSamples,
+      customAudioSamples: effectiveCustomAudio,
+      customAudioSampleRateHz: effectiveCustomFs,
     });
     sampleRateHz = res.sampleRateHz;
     stages = res.stages;
@@ -240,14 +556,14 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
       noiseRmsV,
       modulatorType: 'product',
       seed,
-      customAudioSamples,
+      customAudioSamples: audioAt44k,
     });
     sampleRateHz = res.sampleRateHz;
     stages = res.stages;
     originalSamples = res.messageSamples;
     modulatedSamples = res.modulatedSamples;
     recoveredSamples = res.recoveredSamples;
-    activeMsgBwHz = messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
+    activeMsgBwHz = sourceKind === 'audio-file' ? 1000 : messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
     formulaBwHz = res.transmissionBwHz;
     txPowerW = res.totalTxPowerW;
     channelSnrDb = res.channelSnrDb;
@@ -271,14 +587,14 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
       attenuationDb,
       noiseRmsV,
       seed,
-      customAudioSamples,
+      customAudioSamples: audioAt44k,
     });
     sampleRateHz = res.sampleRateHz;
     stages = res.stages;
     originalSamples = res.messageSamples;
     modulatedSamples = ssbSideband === 'usb' ? res.usbSamples : res.lsbSamples;
     recoveredSamples = res.recoveredSamples;
-    activeMsgBwHz = messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
+    activeMsgBwHz = sourceKind === 'audio-file' ? 1000 : messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
     formulaBwHz = res.transmissionBwHz;
     txPowerW = res.totalTxPowerW;
     channelSnrDb = res.channelSnrDb;
@@ -297,14 +613,14 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
       attenuationDb,
       noiseRmsV,
       seed,
-      customAudioSamples,
+      customAudioSamples: audioAt44k,
     });
     sampleRateHz = res.sampleRateHz;
     stages = res.stages;
     originalSamples = res.messageSamples;
     modulatedSamples = res.vsbModSamples;
     recoveredSamples = res.recoveredSamples;
-    activeMsgBwHz = messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
+    activeMsgBwHz = sourceKind === 'audio-file' ? 1000 : messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
     formulaBwHz = res.transmissionBwHz;
     txPowerW = res.totalTxPowerW;
     channelSnrDb = res.channelSnrDb;
@@ -325,14 +641,14 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
       attenuationDb,
       noiseRmsV,
       seed,
-      customAudioSamples,
+      customAudioSamples: audioAt44k,
     });
     sampleRateHz = res.sampleRateHz;
     stages = res.stages;
     originalSamples = res.messageSamples;
     modulatedSamples = res.fmSamples;
     recoveredSamples = res.recoveredSamples;
-    activeMsgBwHz = messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
+    activeMsgBwHz = sourceKind === 'audio-file' ? 1000 : messageFreqHz * (sourceKind === 'sinusoid' ? 1 : 2.2);
     formulaBwHz = res.carsonBwHz;
     txPowerW = res.totalTxPowerW;
     channelSnrDb = res.channelSnrDb;
@@ -341,9 +657,9 @@ export function evaluateAudioSystemChain(params: WholeSystemAudioParams): WholeS
     formulaOutputSnrDb = noiseRmsV > 1e-6 ? channelSnrDb + 10 * Math.log10(fmGain) : 100;
   }
 
-  // Apply optional RF channel bandwidth constriction to recovered output & final stage if factor < 0.99
-  if (channelBwFactor < 0.99 && recoveredSamples.length > 0) {
-    const cutoffHz = Math.max(80, activeMsgBwHz * channelBwFactor * 1.15);
+  // Apply optional RF channel bandwidth constriction to recovered output & final stage if factor < 0.96
+  if (channelBwFactor < 0.96 && recoveredSamples.length > 0) {
+    const cutoffHz = Math.max(80, activeMsgBwHz * channelBwFactor * 1.25);
     const filtered = applyFrequencyDomainFilter(recoveredSamples, sampleRateHz, (f) => ({
       re: Math.abs(f) <= cutoffHz ? 1 : Math.exp(-Math.pow((Math.abs(f) - cutoffHz) / Math.max(40, cutoffHz * 0.25), 2)),
       im: 0,

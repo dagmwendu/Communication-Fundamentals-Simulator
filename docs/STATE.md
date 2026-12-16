@@ -163,3 +163,35 @@
 - `compile_applet` & `lint_applet` (`tsc --noEmit`): **PASS (0 errors)**
 - Live Playwright verification (`http://localhost:3000`): Verified exact 2 tabs, zero WebUSB/synthetic mode text, honest HTML-fallback rejection for missing `fm_102_1_iq.cfile`, nested metadata rendering (`102.100 MHz`, `2.400 MS/s`, `240.0 kS/s`, `35 dB`), 6 architecture cards + custom chain builder, light/dark themes, desktop `1440×900` (`overflowX: 0`), mobile `390×844` (`overflowX: 0`), **0 console errors / 0 warnings**.
 - **Not yet verified:** Physical RTL-SDR dongle streaming & real `fm_102_1_iq.cfile` audio recovery (neither physical hardware nor the `.cfile`/`.grc` files exist in this workspace).
+
+
+### Follow-Up: Real `fm_102_1_iq.cfile` Validated + Ethiopia De-emphasis Label + Per-File Editable Parameters
+- **Real binary verified (`public/recordings/fm_102_1_iq.cfile`):** `19,200,000` bytes (`2,400,000` complex float32 samples, `10.00 s` @ `240 kS/s`), `0` non-finite samples, `0` clipped samples, `dcMagnitude = 0.0004`, `iqRms = 0.1296`, `SHA-256 = 3a7e018502ab6b6caa2c6623f7ca1f84e9813bcff928ceb73b13f0e4d26bcbc5`. Updated `public/recordings/fm_102_1_iq.meta.json` (`VERIFIED_BINARY_FLOAT32_IQ`).
+- **Real WBFM stereo demodulation verified:** `19 kHz` pilot SNR `+18.4 dB`, `pllLocked = true` (`0.0023 rad` / `~0.13°` phase error, `70.9%` confidence), `STEREO` output recovered (`-15.2 dBFS` RMS, `0.863` peak, `0` clips).
+- **De-emphasis label updated:** `50 μs (Ethiopia / Europe / Africa / Asia)`.
+- **Per-file editable parameters:** Added **Edit Parameters** panel (auto-opens for uploaded local `.cfile` files) allowing RF Center, Capture Rate, Recorded Rate, Decimation, RF Gain, PPM, Capture LPF Cutoff, and Transition Width to be changed per file (persisted in `localStorage` keyed by file name/size, with live DSP reprocessing and Reset to Metadata).
+- **Verified:** `compile_applet`, `lint_applet`, `11/11` `rtlSdrLab` tests, and live headless Chromium (`validated: true`, `stereo: true`, `ethiopia: true`, `sha: true`, `errorBanner: null`, `0` console errors/warnings).
+
+---
+
+## Upgrade: Audio and Video Through the System (Real-Time Audio/Video Fixes + Real Broadcast Sample)
+
+**Date:** 2026-12-16
+**Scope:** Strictly ONLY the **Audio and video through the system** topic (`public/audio/fm_broadcast_sample.wav`, `src/engine/wholeSystem.ts`, `src/engine/wholeSystem.test.ts`, `src/components/whole/useDualAudioPlayer.ts`, `src/components/whole/AudioVideoSystemPage.tsx`). No RTL-SDR or other topic files were modified (`public/recordings/fm_102_1_iq.cfile` was only read read-only to extract the broadcast audio clip).
+
+### Root Causes Fixed
+- **Default meaningful audio instead of harsh chord/hiss:** Extracted a clean 8.0 s, 22.05 kHz mono 16-bit PCM broadcast clip (`public/audio/fm_broadcast_sample.wav`, `345 KB`, `-15.8 dBFS` RMS, `-1.5 dBFS` peak, `0` clips) from the real 102.1 MHz Addis Ababa FM capture and made it the default **Broadcast** source (pure PCM-16 WAV parser fallback included).
+- **Audio resampling, SSB shift & noise hiss fixes:** Replaced nearest-neighbor resampling with linear interpolation (`sampleLinear` / `resampleLinear`), added a streaming 47-tap Blackman FIR Hilbert transformer (`stepHilbertShift`) so SSB LO offset shifts real audio pitch, replaced the sample-rate-agnostic smoother with a rate-aware 2nd-order Butterworth biquad LPF (`createBiquadLowpass` / `stepBiquad`) that band-limits **both** recovered signal and receiver noise, passed true `customAudioSampleRateHz` and live `audioCursorSec` into `evaluateAudioSystemChain`, added a `1000 Hz` real-audio BW calibration (cutting `DSB-SC` NRMSE from `59.1%` → `20.5%`, `SSB` from `39.2%` → `22.3%`, `VSB` from `49.6%` → `41.3%`), and lowered default noise to `0.015 V`.
+- **Real-time playback & live microphone:** Added playback progress scrubber, live output level meter, Restart button, and optional **Live mic** input via `getUserMedia` with honest permission/device error alerts.
+- **Real-time video clip & scanline fixes:** Replaced `<video className="hidden">` (which throttles frame decoding) with a visually hidden `w-px h-px opacity-0` video element, added `onCanPlay` playback sync, aspect-ratio-preserving `computeAspectFitRect` sampling, automatic embedded audio-track extraction from uploaded ≤30 s video clips, moved frame extraction into `useEffect` (React render purity), and added smooth `+1` scanline sweep with lockable row slider.
+
+### Verification Summary
+- `npx --yes tsx --test src/engine/*.test.ts`: **156 / 156 PASS** (18 suites, 9/9 `wholeSystem.test.ts` including linear resampling, Hilbert SSB shift, rate-aware biquad LPF, aspect-fit rect, and real broadcast WAV across all 5 schemes).
+- `compile_applet` & `lint_applet` (`tsc --noEmit`): **PASS (0 errors)**.
+- Live Playwright verification (`http://localhost:3000`): Verified `/audio/fm_broadcast_sample.wav` (`200 OK`, `audio/wav`, `352,878` bytes, `Ready · 8.0 s · 22.1 kHz mono`), all 5 modulation schemes, video section (`PSNR: 29.6 dB · Sync: 100%`), single-line scrubber timestamp on desktop & mobile, honest Live mic error in headless browser, light/dark themes, `overflowDesktop: false`, `overflowMobile: false`, **`0` console errors / `0` page errors**.
+
+### Follow-Up: Independent Human Voice Audio & Speech Video (No FM Clip Reuse)
+- **Removed `public/audio/fm_broadcast_sample.wav`** so the `102.1 MHz` RTL-SDR FM capture remains exclusively in the RTL-SDR section (`public/recordings/*` untouched).
+- **Added separate public-domain NASA human voice clip (`public/audio/human_voice_sample.wav`, `388 KB`, `9.0 s`, `22,050 Hz` mono 16-bit PCM, `-19.3 dBFS` RMS, `-4.7 dBFS` peak, `0` clips)** as the default Audio source (NASA *"Houston We Have a Podcast"* Ep. 412).
+- **Added separate public-domain NASA DSOC video with built-in speech (`public/video/nasa_dsoc_sample.mp4`, `289 KB`, `12.0 s`, `320×180` @ `15 fps`, H.264 + AAC mono `22,050 Hz`, `-19.4 dBFS` RMS, `-1.5 dBFS` peak, `0` clips)** as the default Video source (NASA JPL *"Deep Space Optical Communications"*), kept strictly separate from the Audio section with its own independent **`Hear video audio` / `Video audio on`** toggle and no cross-injection into the Audio player.
+- **Verified:** `wholeSystem.test.ts` (`9/9 PASS`), `compile_applet`, `lint_applet` (`0` errors), and live Playwright (`human_voice_sample.wav` `200 OK`, `nasa_dsoc_sample.mp4` `206`, `readyState: 4`, `PSNR: 38.2 dB · Sync: 100%`, zero `102.1` text on page, independent audio toggle, `0` console/page errors).

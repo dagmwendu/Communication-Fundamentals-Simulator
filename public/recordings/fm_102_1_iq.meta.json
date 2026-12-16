@@ -4,7 +4,7 @@
     "format": "complex_float32",
     "iqOrdering": "interleaved_IQ",
     "endianness": "little",
-    "formatVerification": "PENDING_BINARY_VALIDATION_FILE_NOT_PRESENT_IN_WORKSPACE",
+    "formatVerification": "VERIFIED_BINARY_FLOAT32_IQ",
     "centerFrequencyHz": 102100000,
     "hardwareSampleRateHz": 2400000,
     "fileSampleRateHz": 240000,
@@ -35,9 +35,13 @@
     "unbuffered": false
   },
   "captureStatistics": {
-    "fileSizeBytes": null,
-    "complexSampleCount": null,
-    "durationSeconds": null,
-    "sha256": null
+    "fileSizeBytes": 19200000,
+    "complexSampleCount": 2400000,
+    "durationSeconds": 10.0,
+    "sha256": "3a7e018502ab6b6caa2c6623f7ca1f84e9813bcff928ceb73b13f0e4d26bcbc5",
+    "nonFiniteCount": 0,
+    "clippingCount": 0,
+    "iqRms": 0.1296,
+    "dcMagnitude": 0.0004
   }
 }

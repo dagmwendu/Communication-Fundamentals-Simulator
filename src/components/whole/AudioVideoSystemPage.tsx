@@ -3,11 +3,16 @@ import {
   AlertCircle,
   Film,
   Link2,
+  Mic,
+  MicOff,
   Music,
   Pause,
   Play,
   Radio,
+  RotateCcw,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { PageTemplate, type FormulaItem, type ReadoutItem } from '../PageTemplate';
 import { SignalChainSection } from '../am/SignalChainSection';
@@ -17,9 +22,11 @@ import {
   FRAME_H,
   FRAME_W,
   MAX_VIDEO_CLIP_SEC,
+  computeAspectFitRect,
   computeStreamingWaterfallSlice,
   evaluateAudioSystemChain,
   generateBuiltInTestFrame,
+  normalizeAudioPeak,
   simulateVideoScanFrame,
   validateVideoDurationSec,
   type WholeSystemScheme,
@@ -28,7 +35,13 @@ import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { ScanlinePlot } from './ScanlinePlot';
 import { useDualAudioPlayer } from './useDualAudioPlayer';
 
-type MediaMode = 'built-in' | 'audio-file' | 'video-clip';
+type AudioSourceMode = 'human-voice' | 'audio-file' | 'live-mic' | 'built-in';
+type VideoSourceMode = 'sample-video' | 'test-card' | 'uploaded-video';
+
+const DEFAULT_VOICE_WAV_URL = '/audio/human_voice_sample.wav';
+const DEFAULT_VOICE_LABEL = 'NASA human voice (HWHAP Ep. 412)';
+const DEFAULT_SAMPLE_VIDEO_URL = '/video/nasa_dsoc_sample.mp4';
+const DEFAULT_SAMPLE_VIDEO_LABEL = 'NASA DSOC Optical Comms (with speech)';
 
 const SCHEMES: WholeSystemScheme[] = ['AM', 'DSB-SC', 'SSB', 'VSB', 'FM'];
 
@@ -55,6 +68,68 @@ const SCHEME_FORMULAS: Record<WholeSystemScheme, FormulaItem[]> = {
   ],
 };
 
+/** Pure PCM-16/PCM-8 WAV decoder so bundled sample loads cleanly before any user gesture. */
+function decodeWavBufferSync(arrayBuffer: ArrayBuffer): { samples: Float32Array; sampleRate: number } | null {
+  if (arrayBuffer.byteLength < 44) return null;
+  const view = new DataView(arrayBuffer);
+  const tag = (off: number) =>
+    String.fromCharCode(
+      view.getUint8(off),
+      view.getUint8(off + 1),
+      view.getUint8(off + 2),
+      view.getUint8(off + 3),
+    );
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+
+  let offset = 12;
+  let audioFormat = 1;
+  let numChannels = 1;
+  let sampleRate = 22050;
+  let bitsPerSample = 16;
+  let dataStart = -1;
+  let dataSize = 0;
+
+  while (offset + 8 <= arrayBuffer.byteLength) {
+    const id = tag(offset);
+    const sz = view.getUint32(offset + 4, true);
+    if (id === 'fmt ' && sz >= 16) {
+      audioFormat = view.getUint16(offset + 8, true);
+      numChannels = view.getUint16(offset + 10, true);
+      sampleRate = view.getUint32(offset + 12, true);
+      bitsPerSample = view.getUint16(offset + 22, true);
+    } else if (id === 'data') {
+      dataStart = offset + 8;
+      dataSize = Math.min(sz, arrayBuffer.byteLength - dataStart);
+      break;
+    }
+    offset += 8 + sz + (sz % 2);
+  }
+
+  if (dataStart < 0 || audioFormat !== 1 || bitsPerSample !== 16 || numChannels < 1) {
+    return null;
+  }
+
+  const frameSize = numChannels * 2;
+  const frameCount = Math.floor(dataSize / frameSize);
+  if (frameCount <= 0) return null;
+  const mono = new Float32Array(frameCount);
+  for (let i = 0; i < frameCount; i++) {
+    let acc = 0;
+    for (let ch = 0; ch < numChannels; ch++) {
+      acc += view.getInt16(dataStart + i * frameSize + ch * 2, true) / 32768;
+    }
+    mono[i] = acc / numChannels;
+  }
+  return { samples: mono, sampleRate };
+}
+
+function formatTimeSec(sec: number): string {
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  return `${mins}:${rem.toFixed(1).padStart(4, '0')}`;
+}
+
 function drawLumaToCanvas(
   canvas: HTMLCanvasElement | null,
   luma: Uint8Array,
@@ -62,15 +137,9 @@ function drawLumaToCanvas(
   isPlaying: boolean,
   accentColor: string,
 ) {
-  if (!canvas) return;
+  if (!canvas || canvas.width !== FRAME_W || canvas.height !== FRAME_H) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-
-  const offscreen =
-    canvas.width === FRAME_W && canvas.height === FRAME_H
-      ? canvas
-      : null;
-  if (!offscreen) return;
 
   const img = ctx.createImageData(FRAME_W, FRAME_H);
   for (let i = 0; i < FRAME_W * FRAME_H; i++) {
@@ -83,7 +152,6 @@ function drawLumaToCanvas(
   }
   ctx.putImageData(img, 0, 0);
 
-  // Highlight active 1D scanline row with a crisp 1px horizontal raster marker
   const row = Math.max(0, Math.min(FRAME_H - 1, activeScanRow));
   ctx.fillStyle = isPlaying ? accentColor : 'rgba(245, 158, 11, 0.85)';
   ctx.fillRect(0, row, FRAME_W, 1);
@@ -94,20 +162,51 @@ export function AudioVideoSystemPage() {
   const linkChannelSync = useSimulatorStore((s) => s.linkChannelSync);
   const theme = useSimulatorStore((s) => s.theme);
 
-  // Source controls
-  const [mediaMode, setMediaMode] = useState<MediaMode>('built-in');
+  // Separate Audio section source controls — genuine human speech (not the RTL-SDR FM clip)
+  const [audioMode, setAudioMode] = useState<AudioSourceMode>('human-voice');
   const [builtInWave, setBuiltInWave] = useState<'audio-chord' | 'sinusoid' | 'triangle' | 'pulse'>('audio-chord');
   const [messageFreqHz, setMessageFreqHz] = useState(260);
+
+  // Bundled human voice sample state
+  const [voiceBuffer, setVoiceBuffer] = useState<Float32Array | null>(null);
+  const [voiceSampleRate, setVoiceSampleRate] = useState<number>(22050);
+  const [voiceStatus, setVoiceStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+
+  // Uploaded audio file state
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
   const [customAudioBuffer, setCustomAudioBuffer] = useState<Float32Array | null>(null);
   const [customAudioSampleRate, setCustomAudioSampleRate] = useState<number>(44100);
   const [audioError, setAudioError] = useState<string | null>(null);
 
-  // Video file controls (up to 30 s)
-  const [videoFileName, setVideoFileName] = useState<string | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(null);
+  // Separate Video section source controls (built-in sample video with audio, test card, or uploaded <=30s clip)
+  const [videoMode, setVideoMode] = useState<VideoSourceMode>('sample-video');
+  const [uploadedVideoFileName, setUploadedVideoFileName] = useState<string | null>(null);
+  const [uploadedVideoUrl, setUploadedVideoUrl] = useState<string | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(12.0);
+  const [videoCurrentSec, setVideoCurrentSec] = useState<number>(0);
+  const [videoResolution, setVideoResolution] = useState<{ w: number; h: number } | null>({ w: 320, h: 180 });
+  const [videoReady, setVideoReady] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoAudioEnabled, setVideoAudioEnabled] = useState<boolean>(false);
+
+  const activeVideoUrl =
+    videoMode === 'sample-video'
+      ? DEFAULT_SAMPLE_VIDEO_URL
+      : videoMode === 'uploaded-video'
+      ? uploadedVideoUrl
+      : null;
+
+  const activeVideoLabel =
+    videoMode === 'sample-video'
+      ? DEFAULT_SAMPLE_VIDEO_LABEL
+      : videoMode === 'uploaded-video' && uploadedVideoFileName
+      ? uploadedVideoFileName
+      : 'Animated test card';
+
+  // Live playback cursor & level meter (sampled gently at ~6 Hz for plots/progress)
+  const [audioCursorSec, setAudioCursorSec] = useState(0);
+  const [audioLevelPct, setAudioLevelPct] = useState(0);
+  const [micSnapBuffer, setMicSnapBuffer] = useState<Float32Array | null>(null);
 
   // Scheme & modulation parameters
   const [scheme, setScheme] = useState<WholeSystemScheme>('AM');
@@ -120,18 +219,19 @@ export function AudioVideoSystemPage() {
   const [vsbSymmetrySkew, setVsbSymmetrySkew] = useState(0);
   const [fmBeta, setFmBeta] = useState(2.6);
 
-  // Channel controls
-  const [attenuationDb, setAttenuationDb] = useState(2.0);
-  const [noiseRmsV, setNoiseRmsV] = useState(0.03);
-  const [channelBwPct, setChannelBwPct] = useState(92);
+  // Channel controls (low default noise so real voice/audio sounds crisp immediately)
+  const [attenuationDb, setAttenuationDb] = useState(1.5);
+  const [noiseRmsV, setNoiseRmsV] = useState(0.015);
+  const [channelBwPct, setChannelBwPct] = useState(96);
 
   // Video playback & scan state
   const [videoOrigPlaying, setVideoOrigPlaying] = useState(true);
   const [videoRecPlaying, setVideoRecPlaying] = useState(true);
   const [videoSyncEnabled, setVideoSyncEnabled] = useState(true);
+  const [autoSweepScan, setAutoSweepScan] = useState(true);
   const [frameTick, setFrameTick] = useState(0);
   const [activeScanRow, setActiveScanRow] = useState(24);
-  const frozenOrigLumaRef = useRef<Uint8Array>(generateBuiltInTestFrame(0));
+  const [currentOrigLuma, setCurrentOrigLuma] = useState<Uint8Array>(() => generateBuiltInTestFrame(0));
   const frozenRecLumaRef = useRef<Uint8Array | null>(null);
 
   // Audio waterfall animation counter
@@ -142,18 +242,130 @@ export function AudioVideoSystemPage() {
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const samplerCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  // Load bundled human voice WAV on mount (independent from RTL-SDR FM clip and Video section)
+  useEffect(() => {
+    let cancelled = false;
+    async function loadVoiceSample() {
+      setVoiceStatus('loading');
+      try {
+        const res = await fetch(DEFAULT_VOICE_WAV_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const wav = decodeWavBufferSync(buf);
+        if (wav && wav.samples.length > 0) {
+          if (!cancelled) {
+            setVoiceBuffer(normalizeAudioPeak(wav.samples, 0.92));
+            setVoiceSampleRate(wav.sampleRate);
+            setVoiceStatus('ready');
+          }
+          return;
+        }
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const decoded = await ctx.decodeAudioData(buf);
+          const ch0 = decoded.getChannelData(0);
+          const copy = new Float32Array(ch0.length);
+          copy.set(ch0);
+          void ctx.close();
+          if (!cancelled) {
+            setVoiceBuffer(normalizeAudioPeak(copy, 0.92));
+            setVoiceSampleRate(decoded.sampleRate);
+            setVoiceStatus('ready');
+          }
+          return;
+        }
+        throw new Error('Unsupported WAV format');
+      } catch {
+        if (!cancelled) setVoiceStatus('error');
+      }
+    }
+    void loadVoiceSample();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Audio section buffer strictly follows the Audio section selector
+  const activeAudioBuffer = useMemo<Float32Array | null>(() => {
+    if (audioMode === 'live-mic') return micSnapBuffer;
+    if (audioMode === 'audio-file') return customAudioBuffer;
+    if (audioMode === 'human-voice') return voiceBuffer;
+    return null;
+  }, [audioMode, micSnapBuffer, customAudioBuffer, voiceBuffer]);
+
+  const activeAudioSampleRate = useMemo<number>(() => {
+    if (audioMode === 'live-mic') return 48000;
+    if (audioMode === 'audio-file') return customAudioSampleRate;
+    if (audioMode === 'human-voice') return voiceSampleRate;
+    return 44100;
+  }, [audioMode, customAudioSampleRate, voiceSampleRate]);
+
+  const effectiveSourceKind: AmSourceKind =
+    activeAudioBuffer && activeAudioBuffer.length > 0 ? 'audio-file' : builtInWave;
+
+  const activeAudioLabel = useMemo(() => {
+    if (audioMode === 'live-mic') return 'Live microphone input';
+    if (audioMode === 'audio-file' && audioFileName) return audioFileName;
+    if (audioMode === 'human-voice' && voiceBuffer) return DEFAULT_VOICE_LABEL;
+    return `Test ${builtInWave} (${messageFreqHz} Hz)`;
+  }, [audioMode, audioFileName, voiceBuffer, builtInWave, messageFreqHz]);
+
+  const activeAudioDurationSec = useMemo(() => {
+    if (!activeAudioBuffer || audioMode === 'live-mic' || activeAudioSampleRate <= 0) return 0;
+    return activeAudioBuffer.length / activeAudioSampleRate;
+  }, [activeAudioBuffer, activeAudioSampleRate, audioMode]);
+
+  // Dual audio player (independent, synchronized, and live microphone)
+  const dualAudio = useDualAudioPlayer({
+    scheme,
+    sourceKind: effectiveSourceKind,
+    messageFreqHz,
+    messageAmpV: 1.0,
+    amModIndex,
+    dsbPhaseErrDeg,
+    ssbLoOffsetHz,
+    vsbSymmetrySkew,
+    fmBeta,
+    attenuationDb,
+    noiseRmsV,
+    channelBwFactor: channelBwPct / 100,
+    customAudioBuffer: activeAudioBuffer,
+    customSampleRate: activeAudioSampleRate,
+    useMicInput: audioMode === 'live-mic',
+  });
+
+  // Stop mic cleanly when leaving live-mic mode
+  useEffect(() => {
+    if (audioMode !== 'live-mic' && dualAudio.micActive) {
+      dualAudio.stopMic();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioMode]);
+
   const resetPage = () => {
-    setMediaMode('built-in');
+    dualAudio.stopMic();
+    dualAudio.pauseAll();
+    dualAudio.seekToSec(0);
+    setAudioCursorSec(0);
+    setAudioMode('human-voice');
     setBuiltInWave('audio-chord');
     setMessageFreqHz(260);
     setAudioFileName(null);
     setCustomAudioBuffer(null);
     setAudioError(null);
-    if (videoUrl) URL.revokeObjectURL(videoUrl);
-    setVideoUrl(null);
-    setVideoFileName(null);
-    setVideoDurationSec(null);
+    if (uploadedVideoUrl) URL.revokeObjectURL(uploadedVideoUrl);
+    setUploadedVideoUrl(null);
+    setUploadedVideoFileName(null);
+    setVideoMode('sample-video');
+    setVideoDurationSec(12.0);
+    setVideoCurrentSec(0);
+    setVideoResolution({ w: 320, h: 180 });
+    setVideoReady(false);
     setVideoError(null);
+    setVideoAudioEnabled(false);
     setScheme('AM');
     setCarrierHz(5000);
     setAmModIndex(0.75);
@@ -163,12 +375,14 @@ export function AudioVideoSystemPage() {
     setVsbVestigeFrac(0.25);
     setVsbSymmetrySkew(0);
     setFmBeta(2.6);
-    setAttenuationDb(2.0);
-    setNoiseRmsV(0.03);
-    setChannelBwPct(92);
+    setAttenuationDb(1.5);
+    setNoiseRmsV(0.015);
+    setChannelBwPct(96);
     setVideoOrigPlaying(true);
     setVideoRecPlaying(true);
     setVideoSyncEnabled(true);
+    setAutoSweepScan(true);
+    setActiveScanRow(24);
   };
 
   useEffect(() => {
@@ -189,12 +403,15 @@ export function AudioVideoSystemPage() {
   // Clean up object URL on unmount
   useEffect(() => {
     return () => {
-      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      if (uploadedVideoUrl) URL.revokeObjectURL(uploadedVideoUrl);
     };
-  }, [videoUrl]);
+  }, [uploadedVideoUrl]);
 
-  const effectiveSourceKind: AmSourceKind =
-    mediaMode === 'audio-file' && customAudioBuffer ? 'audio-file' : builtInWave;
+  // Quantize audioCursorSec to ~80ms steps so plots update smoothly without thrashing memo
+  const plotCursorSec =
+    effectiveSourceKind === 'audio-file' && audioMode !== 'live-mic'
+      ? Math.floor(audioCursorSec * 8) / 8
+      : undefined;
 
   const audioResult = useMemo(
     () =>
@@ -214,7 +431,9 @@ export function AudioVideoSystemPage() {
         attenuationDb,
         noiseRmsV,
         channelBwFactor: channelBwPct / 100,
-        customAudioSamples: effectiveSourceKind === 'audio-file' ? customAudioBuffer : null,
+        customAudioSamples: effectiveSourceKind === 'audio-file' ? activeAudioBuffer : null,
+        customAudioSampleRateHz: activeAudioSampleRate,
+        audioCursorSec: plotCursorSec,
       }),
     [
       scheme,
@@ -231,56 +450,64 @@ export function AudioVideoSystemPage() {
       attenuationDb,
       noiseRmsV,
       channelBwPct,
-      customAudioBuffer,
+      activeAudioBuffer,
+      activeAudioSampleRate,
+      plotCursorSec,
     ],
   );
 
-  // Dual audio player (independent & synchronized)
-  const dualAudio = useDualAudioPlayer({
-    scheme,
-    sourceKind: effectiveSourceKind,
-    messageFreqHz,
-    messageAmpV: 1.0,
-    amModIndex,
-    dsbPhaseErrDeg,
-    ssbLoOffsetHz,
-    vsbSymmetrySkew,
-    fmBeta,
-    attenuationDb,
-    noiseRmsV,
-    channelBwFactor: channelBwPct / 100,
-    customAudioBuffer: effectiveSourceKind === 'audio-file' ? customAudioBuffer : null,
-    customSampleRate: customAudioSampleRate,
-  });
-
-  // Real-time 15 fps video & waterfall ticker
+  // Real-time 15 fps video & waterfall ticker + smooth scanline sweep
   useEffect(() => {
+    let subTick = 0;
     const id = window.setInterval(() => {
+      subTick++;
       setWaterfallOffset((prev) => prev + (dualAudio.origPlaying || dualAudio.recPlaying ? 128 : 48));
-      setActiveScanRow((row) => (row + 5) % FRAME_H);
+      if (autoSweepScan) {
+        setActiveScanRow((row) => (row + 1) % FRAME_H);
+      }
       if (videoOrigPlaying || videoRecPlaying) {
         setFrameTick((t) => t + 1);
       }
-    }, 67); // ~15 fps real time
+      // Update audio playback position, level meter, and live mic snapshot at ~5 Hz
+      if (subTick % 3 === 0) {
+        setAudioLevelPct(Math.round(Math.min(100, dualAudio.getLevelPeak() * 115)));
+        if (dualAudio.origPlaying || dualAudio.recPlaying) {
+          setAudioCursorSec(dualAudio.getPlaybackPositionSec());
+        }
+        if (audioMode === 'live-mic' && dualAudio.micActive) {
+          setMicSnapBuffer(dualAudio.getMicSnapshot(4096));
+        }
+      }
+    }, 67);
     return () => window.clearInterval(id);
-  }, [dualAudio.origPlaying, dualAudio.recPlaying, videoOrigPlaying, videoRecPlaying]);
+  }, [
+    autoSweepScan,
+    dualAudio,
+    dualAudio.origPlaying,
+    dualAudio.recPlaying,
+    dualAudio.micActive,
+    audioMode,
+    videoOrigPlaying,
+    videoRecPlaying,
+  ]);
 
-  // Sync HTML5 video play/pause with Original Video Play/Pause button when a video clip is loaded
+  // Sync HTML5 video play/pause & mute state with the Video section controls
   useEffect(() => {
     const v = videoElRef.current;
-    if (!v || mediaMode !== 'video-clip' || !videoUrl) return;
-    if (videoOrigPlaying) {
+    if (!v || !activeVideoUrl) return;
+    v.muted = !videoAudioEnabled;
+    if (videoOrigPlaying && videoReady) {
       void v.play().catch(() => {});
-    } else {
+    } else if (!videoOrigPlaying) {
       v.pause();
     }
-  }, [videoOrigPlaying, mediaMode, videoUrl]);
+  }, [videoOrigPlaying, activeVideoUrl, videoReady, videoAudioEnabled]);
 
-  // Extract current Original luminance frame (from live <video> clip or animated test pattern)
-  const currentOrigLuma = useMemo(() => {
-    if (!videoOrigPlaying) return frozenOrigLumaRef.current;
-    let nextLuma: Uint8Array | null = null;
-    if (mediaMode === 'video-clip' && videoUrl && videoElRef.current && videoElRef.current.readyState >= 2) {
+  // Extract current Original luminance frame cleanly in an effect (pure render, aspect-ratio preserved)
+  useEffect(() => {
+    if (!videoOrigPlaying) return;
+    const v = videoElRef.current;
+    if (activeVideoUrl && v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
       if (!samplerCanvasRef.current) {
         const sc = document.createElement('canvas');
         sc.width = FRAME_W;
@@ -288,24 +515,25 @@ export function AudioVideoSystemPage() {
         samplerCanvasRef.current = sc;
       }
       const sc = samplerCanvasRef.current;
-      const sctx = sc.getContext('2d');
+      const sctx = sc.getContext('2d', { willReadFrequently: true });
       if (sctx) {
-        sctx.drawImage(videoElRef.current, 0, 0, FRAME_W, FRAME_H);
+        sctx.fillStyle = '#000000';
+        sctx.fillRect(0, 0, FRAME_W, FRAME_H);
+        const fit = computeAspectFitRect(v.videoWidth, v.videoHeight, FRAME_W, FRAME_H);
+        sctx.drawImage(v, fit.dx, fit.dy, fit.dw, fit.dh);
         const rgba = sctx.getImageData(0, 0, FRAME_W, FRAME_H).data;
         const luma = new Uint8Array(FRAME_W * FRAME_H);
         for (let i = 0; i < FRAME_W * FRAME_H; i++) {
           const p = i * 4;
           luma[i] = Math.round(0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]);
         }
-        nextLuma = luma;
+        setCurrentOrigLuma(luma);
+        setVideoCurrentSec(v.currentTime);
+        return;
       }
     }
-    if (!nextLuma) {
-      nextLuma = generateBuiltInTestFrame(frameTick);
-    }
-    frozenOrigLumaRef.current = nextLuma;
-    return nextLuma;
-  }, [videoOrigPlaying, mediaMode, videoUrl, frameTick]);
+    setCurrentOrigLuma(generateBuiltInTestFrame(frameTick));
+  }, [videoOrigPlaying, activeVideoUrl, frameTick]);
 
   // Simulate 1D scanline video modulation, channel & recovery
   const videoResult = useMemo(
@@ -344,9 +572,11 @@ export function AudioVideoSystemPage() {
     ],
   );
 
-  if (videoRecPlaying || !frozenRecLumaRef.current) {
-    frozenRecLumaRef.current = videoResult.recoveredLuma;
-  }
+  useEffect(() => {
+    if (videoRecPlaying || !frozenRecLumaRef.current) {
+      frozenRecLumaRef.current = videoResult.recoveredLuma;
+    }
+  }, [videoRecPlaying, videoResult.recoveredLuma]);
 
   const displayedRecLuma = videoRecPlaying
     ? videoResult.recoveredLuma
@@ -372,30 +602,48 @@ export function AudioVideoSystemPage() {
     setAudioError(null);
     try {
       const buf = await file.arrayBuffer();
+      const wav = decodeWavBufferSync(buf);
+      if (wav && wav.samples.length > 0) {
+        const maxSamples = Math.min(wav.samples.length, wav.sampleRate * 60);
+        const sliced = wav.samples.subarray(0, maxSamples);
+        setCustomAudioBuffer(normalizeAudioPeak(sliced, 0.92));
+        setCustomAudioSampleRate(wav.sampleRate);
+        setAudioFileName(file.name);
+        setAudioCursorSec(0);
+        dualAudio.seekToSec(0);
+        setAudioMode('audio-file');
+        return;
+      }
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const decoded = await ctx.decodeAudioData(buf);
       const ch0 = decoded.getChannelData(0);
-      const maxSamples = Math.min(ch0.length, decoded.sampleRate * 30);
+      const maxSamples = Math.min(ch0.length, decoded.sampleRate * 60);
       const copy = new Float32Array(maxSamples);
       copy.set(ch0.subarray(0, maxSamples));
-      setCustomAudioBuffer(copy);
+      void ctx.close();
+      setCustomAudioBuffer(normalizeAudioPeak(copy, 0.92));
       setCustomAudioSampleRate(decoded.sampleRate);
       setAudioFileName(file.name);
-      setMediaMode('audio-file');
-      void ctx.close();
+      setAudioCursorSec(0);
+      dualAudio.seekToSec(0);
+      setAudioMode('audio-file');
     } catch {
       setAudioError('Could not decode audio file. Please try WAV, MP3, OGG, or M4A.');
+    } finally {
+      e.target.value = '';
     }
   };
 
-  // Handler for Video Clip Upload (strictly <= 30 s)
+  // Handler for Video Clip Upload (strictly <= 30 s) — stays strictly inside Video section
   const handleVideoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setVideoError(null);
+    setVideoReady(false);
+
     const candidateUrl = URL.createObjectURL(file);
     const probe = document.createElement('video');
     probe.preload = 'metadata';
@@ -405,22 +653,43 @@ export function AudioVideoSystemPage() {
       if (!check.valid) {
         URL.revokeObjectURL(candidateUrl);
         setVideoError(check.reason ?? 'Video clip exceeds the 30 s limit.');
-        e.target.value = '';
         return;
       }
-      if (videoUrl) URL.revokeObjectURL(videoUrl);
-      setVideoUrl(candidateUrl);
-      setVideoFileName(file.name);
+      if (uploadedVideoUrl) URL.revokeObjectURL(uploadedVideoUrl);
+      setUploadedVideoUrl(candidateUrl);
+      setUploadedVideoFileName(file.name);
       setVideoDurationSec(probe.duration);
-      setMediaMode('video-clip');
+      setVideoCurrentSec(0);
+      setVideoResolution(
+        probe.videoWidth > 0 && probe.videoHeight > 0
+          ? { w: probe.videoWidth, h: probe.videoHeight }
+          : null,
+      );
+      setVideoMode('uploaded-video');
       setVideoOrigPlaying(true);
       setVideoRecPlaying(true);
     };
     probe.onerror = () => {
       URL.revokeObjectURL(candidateUrl);
       setVideoError('Could not read video metadata. Please upload a browser-playable MP4 or WebM clip.');
-      e.target.value = '';
     };
+    e.target.value = '';
+  };
+
+  const handleRestartAudio = () => {
+    dualAudio.seekToSec(0);
+    setAudioCursorSec(0);
+  };
+
+  const handleRestartVideo = () => {
+    const v = videoElRef.current;
+    if (v && activeVideoUrl) {
+      v.currentTime = 0;
+      setVideoCurrentSec(0);
+      if (videoOrigPlaying) void v.play().catch(() => {});
+    } else {
+      setFrameTick(0);
+    }
   };
 
   const toggleVideoOriginal = () => {
@@ -477,7 +746,7 @@ export function AudioVideoSystemPage() {
           ? `LO phase offset φ = ${dsbPhaseErrDeg}° scales recovered amplitude by cos(${dsbPhaseErrDeg}°) = ${Math.cos((dsbPhaseErrDeg * Math.PI) / 180).toFixed(2)}.`
           : `DSB-SC suppresses the carrier to save power while spanning 2W = ${bwKHz} kHz; coherent detection scales by cos(${dsbPhaseErrDeg}°).`
         : scheme === 'SSB'
-        ? `${ssbSideband.toUpperCase()} trims occupied RF bandwidth to ${bwKHz} kHz; Δf = ${ssbLoOffsetHz} Hz shifts audio pitch and shades video lines.`
+        ? `${ssbSideband.toUpperCase()} trims occupied RF bandwidth to ${bwKHz} kHz; Hilbert LO shift Δf = ${ssbLoOffsetHz} Hz shifts real audio pitch and shades video lines.`
         : scheme === 'VSB'
         ? `VSB transmits ${bwKHz} kHz while keeping video DC pedestals intact, making it ideal for analog television.`
         : `FM expands RF bandwidth to ${bwKHz} kHz (β = ${fmBeta.toFixed(1)}) for constant-envelope transmission and noise quietening above threshold.`;
@@ -543,21 +812,22 @@ export function AudioVideoSystemPage() {
     <PageTemplate
       groupLabel="Whole system"
       title="Audio and video through the system"
-      note="Pass real audio, built-in test signals, or up-to-30 s video clips line by line through AM, DSB-SC, SSB, VSB, or FM, then hear and inspect every stage from transmitter to picture recovery."
+      note="Two separate interactive laboratories: pass human voice, uploaded audio, or live microphone through AM, DSB-SC, SSB, VSB, or FM — and separately pass real video with embedded speech (or a test card / ≤30 s upload) line by line through the same modulation schemes."
       formulas={SCHEME_FORMULAS[scheme]}
       visualsAndControls={
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* MAIN INTERACTIVE STAGE (8 columns) */}
-          <div className="lg:col-span-8 space-y-5">
+          <div className="lg:col-span-8 space-y-5 min-w-0">
             {/* A. AUDIO THROUGH THE SYSTEM */}
             <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                     Audio through the {scheme} system
                   </h2>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Play Original or Recovered independently, or lock them in Sync to A/B compare noise, distortion, and pitch shifts.
+                  <p className="text-xs text-[var(--text-muted)] truncate">
+                    Source: {activeAudioLabel}
+                    {activeAudioDurationSec > 0 ? ` · ${(activeAudioSampleRate / 1000).toFixed(1)} kHz · ${activeAudioDurationSec.toFixed(1)} s` : ''}
                   </p>
                 </div>
 
@@ -626,6 +896,18 @@ export function AudioVideoSystemPage() {
                     <span>{dualAudio.syncEnabled ? 'Synced' : 'Sync audio'}</span>
                   </button>
 
+                  {activeAudioDurationSec > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestartAudio}
+                      title="Restart audio from beginning"
+                      aria-label="Restart audio from beginning"
+                      className="p-1.5 rounded-md border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+
                   {dualAudio.origPlaying && dualAudio.recPlaying && (
                     <button
                       type="button"
@@ -641,6 +923,46 @@ export function AudioVideoSystemPage() {
                   )}
                 </div>
               </div>
+
+              {/* Audio playback scrubber & level meter for real audio files / broadcast clip */}
+              {activeAudioDurationSec > 0 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-3 py-2">
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] whitespace-nowrap shrink-0">
+                    {formatTimeSec(audioCursorSec)} / {formatTimeSec(activeAudioDurationSec)}
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="Audio playback position"
+                    data-testid="audio-progress-scrubber"
+                    min={0}
+                    max={Math.max(0.1, activeAudioDurationSec)}
+                    step={0.05}
+                    value={Math.min(activeAudioDurationSec, audioCursorSec)}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      dualAudio.seekToSec(sec);
+                      setAudioCursorSec(sec);
+                    }}
+                    className="flex-1 min-w-[120px] accent-[var(--accent-primary)]"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Volume2 className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+                    <div className="w-16 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-100"
+                        style={{ width: `${audioLevelPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {dualAudio.audioCtxError && (
+                <div className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{dualAudio.audioCtxError}</span>
+                </div>
+              )}
 
               {/* Side-by-side Original and Recovered waveforms */}
               <OriginalVsRecoveredPlot
@@ -757,30 +1079,200 @@ export function AudioVideoSystemPage() {
                     <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{videoSyncEnabled ? 'Synced' : 'Sync video'}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={handleRestartVideo}
+                    title="Restart video from frame 0"
+                    aria-label="Restart video from frame 0"
+                    className="p-1.5 rounded-md border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+
+                  {activeVideoUrl && (
+                    <button
+                      type="button"
+                      data-testid="video-audio-toggle"
+                      onClick={() => {
+                        const next = !videoAudioEnabled;
+                        setVideoAudioEnabled(next);
+                        const v = videoElRef.current;
+                        if (v) {
+                          v.muted = !next;
+                          if (next && videoOrigPlaying) {
+                            void v.play().catch(() => {});
+                          }
+                        }
+                      }}
+                      aria-pressed={videoAudioEnabled}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                        videoAudioEnabled
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
+                      }`}
+                    >
+                      {videoAudioEnabled ? (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Video audio on</span>
+                        </>
+                      ) : (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Hear video audio</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Small quality readout bar */}
+              {/* Separate Video Source Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="video-source-sample"
+                  onClick={() => {
+                    setVideoMode('sample-video');
+                    setVideoDurationSec(12.0);
+                    setVideoResolution({ w: 320, h: 180 });
+                    setVideoCurrentSec(0);
+                    setVideoReady(false);
+                    setVideoError(null);
+                  }}
+                  aria-pressed={videoMode === 'sample-video'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors ${
+                    videoMode === 'sample-video'
+                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
+                  }`}
+                >
+                  <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Sample video (with speech)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="video-source-card"
+                  onClick={() => {
+                    setVideoMode('test-card');
+                    setVideoAudioEnabled(false);
+                    setVideoError(null);
+                  }}
+                  aria-pressed={videoMode === 'test-card'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors ${
+                    videoMode === 'test-card'
+                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
+                  }`}
+                >
+                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Test card</span>
+                </button>
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)] cursor-pointer text-[var(--text-primary)]">
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{uploadedVideoFileName ? 'Replace video' : `Upload video ≤${MAX_VIDEO_CLIP_SEC}s`}</span>
+                  <input
+                    data-testid="video-file-input"
+                    type="file"
+                    accept="video/*"
+                    onChange={handleVideoUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {videoError && (
+                <div
+                  role="alert"
+                  data-testid="video-duration-error"
+                  className="flex items-start gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 p-2 text-xs text-rose-700 dark:text-rose-300"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{videoError}</span>
+                </div>
+              )}
+
+              {/* Quality readout + scanline lock bar */}
               <div
                 data-testid="video-quality-readout"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-3 py-2 text-xs font-mono tabular-nums"
               >
-                <span className="text-[var(--text-primary)]">
-                  Scan row {activeScanRow + 1}/{FRAME_H} · {mediaMode === 'video-clip' && videoFileName ? videoFileName : 'Animated test card'}
+                <span className="text-[var(--text-primary)] truncate">
+                  Row {activeScanRow + 1}/{FRAME_H} · {activeVideoLabel}
+                  {activeVideoUrl && videoDurationSec
+                    ? ` (${formatTimeSec(videoCurrentSec)} / ${formatTimeSec(videoDurationSec)})`
+                    : ''}
+                  {activeVideoUrl && videoResolution ? ` · ${videoResolution.w}×${videoResolution.h}` : ''}
                 </span>
                 <span className="text-[var(--accent-primary)] font-semibold">
-                  PSNR: {videoResult.psnrDb.toFixed(1)} dB · NRMSE: {videoResult.nrmsePct.toFixed(1)}% · Sync lock: {videoResult.syncLockPct.toFixed(0)}%
+                  PSNR: {videoResult.psnrDb.toFixed(1)} dB · NRMSE: {videoResult.nrmsePct.toFixed(1)}% · Sync: {videoResult.syncLockPct.toFixed(0)}%
                 </span>
               </div>
 
-              {/* Hidden HTML5 video element used to sample frames from user-uploaded <=30s clips */}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAutoSweepScan((v) => !v)}
+                  aria-pressed={autoSweepScan}
+                  className={`px-2.5 py-1 rounded border font-medium transition-colors ${
+                    autoSweepScan
+                      ? 'border-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--bg-surface-muted)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {autoSweepScan ? 'Auto-sweep: On' : 'Scan row locked'}
+                </button>
+                <label className="flex items-center gap-2 flex-1 min-w-[160px]">
+                  <span className="text-[var(--text-secondary)] shrink-0">Inspect row</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={FRAME_H - 1}
+                    value={activeScanRow}
+                    onChange={(e) => {
+                      setAutoSweepScan(false);
+                      setActiveScanRow(Number(e.target.value));
+                    }}
+                    className="flex-1 accent-[var(--accent-primary)]"
+                  />
+                  <span className="font-mono tabular-nums text-[var(--text-primary)] w-7 text-right">
+                    {activeScanRow + 1}
+                  </span>
+                </label>
+              </div>
+
+              {/* Visually-hidden (NOT display:none) HTML5 video element so browsers actively decode every frame */}
               <video
                 ref={videoElRef}
-                src={videoUrl ?? undefined}
+                src={activeVideoUrl ?? undefined}
                 loop
-                muted
+                muted={!videoAudioEnabled}
                 playsInline
-                className="hidden"
+                preload="auto"
+                onCanPlay={() => {
+                  setVideoReady(true);
+                  const v = videoElRef.current;
+                  if (v && activeVideoUrl && videoOrigPlaying) {
+                    void v.play().catch(() => {});
+                  }
+                }}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (Number.isFinite(v.duration) && v.duration > 0) {
+                    setVideoDurationSec(v.duration);
+                  }
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    setVideoResolution({ w: v.videoWidth, h: v.videoHeight });
+                  }
+                }}
+                onError={() => {
+                  if (activeVideoUrl) {
+                    setVideoError('Browser could not decode this video clip format. Try H.264 MP4 or VP8/VP9 WebM.');
+                  }
+                }}
+                className="fixed top-0 left-0 w-px h-px opacity-0 pointer-events-none"
+                aria-hidden="true"
               />
 
               {/* Side-by-Side Original and Recovered Pictures */}
@@ -851,30 +1343,34 @@ export function AudioVideoSystemPage() {
           </div>
 
           {/* RIGHT CONTROL DECK (4 columns) */}
-          <div className="lg:col-span-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-5 lg:sticky lg:top-4">
-            {/* 1. Source selection */}
+          <div className="lg:col-span-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-5 lg:sticky lg:top-4 min-w-0">
+            {/* 1. Audio source selection (Video has its own separate selector below) */}
             <div className="space-y-2.5">
               <div className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                1. Media source
+                1. Audio source
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setMediaMode('built-in')}
-                  className={`flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-md border text-[11px] font-medium transition-colors ${
-                    mediaMode === 'built-in'
+                  data-testid="source-human-voice"
+                  onClick={() => setAudioMode('human-voice')}
+                  aria-pressed={audioMode === 'human-voice'}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                    audioMode === 'human-voice'
                       ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
                       : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
                   }`}
                 >
-                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Test signal</span>
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Human voice</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMediaMode('audio-file')}
-                  className={`flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-md border text-[11px] font-medium transition-colors ${
-                    mediaMode === 'audio-file'
+                  data-testid="source-audio-file"
+                  onClick={() => setAudioMode('audio-file')}
+                  aria-pressed={audioMode === 'audio-file'}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                    audioMode === 'audio-file'
                       ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
                       : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
                   }`}
@@ -884,19 +1380,97 @@ export function AudioVideoSystemPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMediaMode('video-clip')}
-                  className={`flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-md border text-[11px] font-medium transition-colors ${
-                    mediaMode === 'video-clip'
+                  data-testid="source-live-mic"
+                  onClick={() => setAudioMode('live-mic')}
+                  aria-pressed={audioMode === 'live-mic'}
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                    audioMode === 'live-mic'
                       ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
                       : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
                   }`}
                 >
-                  <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Video ≤30s</span>
+                  <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Live mic</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="source-built-in"
+                  onClick={() => setAudioMode('built-in')}
+                  aria-pressed={audioMode === 'built-in'}
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                    audioMode === 'built-in'
+                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
+                  }`}
+                >
+                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Test tone</span>
                 </button>
               </div>
 
-              {mediaMode === 'built-in' && (
+              {audioMode === 'human-voice' && (
+                <div className="rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-2.5 text-xs space-y-1">
+                  <div className="font-medium text-[var(--text-primary)]">{DEFAULT_VOICE_LABEL}</div>
+                  {voiceStatus === 'loading' && (
+                    <div className="text-[11px] text-[var(--text-muted)]">Loading human voice sample…</div>
+                  )}
+                  {voiceStatus === 'ready' && voiceBuffer && (
+                    <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                      Ready · {(voiceBuffer.length / voiceSampleRate).toFixed(1)} s · {(voiceSampleRate / 1000).toFixed(1)} kHz mono
+                    </div>
+                  )}
+                  {voiceStatus === 'error' && (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                      Could not load bundled human voice clip. Upload an audio file or switch to Test tone.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {audioMode === 'live-mic' && (
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid="live-mic-toggle"
+                    onClick={() => {
+                      if (dualAudio.micActive) dualAudio.stopMic();
+                      else void dualAudio.startMic();
+                    }}
+                    className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-md border text-xs font-medium transition-colors ${
+                      dualAudio.micActive
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--bg-surface-muted)]'
+                    }`}
+                  >
+                    {dualAudio.micActive ? (
+                      <>
+                        <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Stop live microphone</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Enable live microphone</span>
+                      </>
+                    )}
+                  </button>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Use headphones when monitoring live voice to avoid speaker feedback.
+                  </p>
+                  {dualAudio.micError && (
+                    <div
+                      role="alert"
+                      data-testid="live-mic-error"
+                      className="flex items-start gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 p-2 text-xs text-rose-700 dark:text-rose-300"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{dualAudio.micError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {audioMode === 'built-in' && (
                 <div className="space-y-2.5 pt-1">
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
@@ -939,53 +1513,28 @@ export function AudioVideoSystemPage() {
                 </div>
               )}
 
-              {mediaMode === 'audio-file' && (
+              {audioMode === 'audio-file' && (
                 <div className="space-y-2 pt-1">
                   <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)] cursor-pointer text-xs text-[var(--text-primary)]">
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{audioFileName ? 'Replace audio file' : 'Upload audio (WAV/MP3)'}</span>
-                    <input type="file" accept="audio/*" onChange={handleAudioUpload} className="hidden" />
+                    <span>{audioFileName ? 'Replace audio file' : 'Upload audio (WAV/MP3/M4A)'}</span>
+                    <input
+                      data-testid="audio-file-input"
+                      type="file"
+                      accept="audio/*"
+                      onChange={handleAudioUpload}
+                      className="hidden"
+                    />
                   </label>
                   {audioFileName && (
-                    <div className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                    <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 truncate">
                       Loaded: {audioFileName} ({(customAudioSampleRate / 1000).toFixed(1)} kHz)
                     </div>
                   )}
                   {audioError && (
-                    <div className="flex items-start gap-1.5 text-xs text-rose-600 dark:text-rose-400">
+                    <div role="alert" className="flex items-start gap-1.5 text-xs text-rose-600 dark:text-rose-400">
                       <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>{audioError}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {mediaMode === 'video-clip' && (
-                <div className="space-y-2 pt-1">
-                  <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)] cursor-pointer text-xs text-[var(--text-primary)]">
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{videoFileName ? 'Replace video clip' : `Upload video (≤ ${MAX_VIDEO_CLIP_SEC} s)`}</span>
-                    <input
-                      data-testid="video-file-input"
-                      type="file"
-                      accept="video/*"
-                      onChange={handleVideoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  {videoFileName && videoDurationSec !== null && (
-                    <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 truncate">
-                      Active clip: {videoFileName} ({videoDurationSec.toFixed(1)} s)
-                    </div>
-                  )}
-                  {videoError && (
-                    <div
-                      role="alert"
-                      data-testid="video-duration-error"
-                      className="flex items-start gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 p-2 text-xs text-rose-700 dark:text-rose-300"
-                    >
-                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span>{videoError}</span>
                     </div>
                   )}
                 </div>

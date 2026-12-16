@@ -79,7 +79,7 @@ export function HeatmapSpectrogramPlot({
       ctx.fillRect(0, 0, width, height);
 
       const padL = 56;
-      const padR = 52;
+      const padR = 66;
       const padT = 14;
       const padB = 34;
       const plotW = Math.max(40, width - padL - padR);
@@ -174,7 +174,8 @@ export function HeatmapSpectrogramPlot({
         const frac = i / 4;
         const val = fMin + frac * (fMax - fMin);
         const px = padL + frac * plotW;
-        const label = freqScale >= 1e6 ? val.toFixed(2) : val.toFixed(0);
+        const cleanVal = Math.abs(val) < 0.05 ? 0 : val;
+        const label = freqScale >= 1e6 ? cleanVal.toFixed(2) : cleanVal.toFixed(0);
         ctx.fillText(label, px, padT + plotH + 5);
       }
       ctx.font = '11px ui-sans-serif, system-ui, sans-serif';

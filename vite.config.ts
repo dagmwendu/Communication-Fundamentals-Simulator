@@ -27,6 +27,27 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'iq-binary-mime-type',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url ?? '').split('?')[0].toLowerCase();
+            if (urlPath.endsWith('.cfile') || urlPath.endsWith('.cf32') || urlPath.endsWith('.iq') || urlPath.endsWith('.raw')) {
+              res.setHeader('Content-Type', 'application/octet-stream');
+            }
+            next();
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url ?? '').split('?')[0].toLowerCase();
+            if (urlPath.endsWith('.cfile') || urlPath.endsWith('.cf32') || urlPath.endsWith('.iq') || urlPath.endsWith('.raw')) {
+              res.setHeader('Content-Type', 'application/octet-stream');
+            }
+            next();
+          });
+        },
+      },
     ],
     resolve: {
       alias: {

@@ -31,13 +31,61 @@ import type { LabWorkerRequest, LabWorkerResponse } from '../../engine/rtlSdrLab
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { HeatmapSpectrogramPlot } from './lab/HeatmapSpectrogramPlot';
 import { LiveControlPanel } from './lab/LiveControlPanel';
-import { RecordedInfoPanel } from './lab/RecordedInfoPanel';
+import { RecordedInfoPanel, type EditableRecordingParams } from './lab/RecordedInfoPanel';
 import { RecoveredAudioPlayer } from './lab/RecoveredAudioPlayer';
 import { WbfmStageInspector } from './lab/WbfmStageInspector';
 
 const PROFILES_STORAGE_KEY = 'rtl_sdr_lab_profiles_v1';
+const FILE_PARAMS_STORAGE_KEY = 'rtl_sdr_lab_file_params_v1';
 const RECORDING_META_URL = '/recordings/fm_102_1_iq.meta.json';
 const RECORDING_CFILE_URL = '/recordings/fm_102_1_iq.cfile';
+
+const DEFAULT_REC_PARAMS: EditableRecordingParams = {
+  centerFreqHz: 102_100_000,
+  captureSampleRateHz: 2_400_000,
+  recordedSampleRateHz: 240_000,
+  decimation: 10,
+  gainDb: 35,
+  ppm: null,
+  lpfCutoffHz: 100_000,
+  lpfTransitionHz: 30_000,
+};
+
+function paramsFromMeta(m: RecordingMeta | null): EditableRecordingParams {
+  return {
+    centerFreqHz: m?.recording?.centerFrequencyHz ?? m?.centerFreqHz ?? DEFAULT_REC_PARAMS.centerFreqHz,
+    captureSampleRateHz:
+      m?.recording?.hardwareSampleRateHz ?? m?.channelFilter?.inputSampleRateHz ?? m?.captureSampleRateHz ?? DEFAULT_REC_PARAMS.captureSampleRateHz,
+    recordedSampleRateHz:
+      m?.recording?.fileSampleRateHz ?? m?.fileSink?.sampleRateHz ?? m?.recordedSampleRateHz ?? DEFAULT_REC_PARAMS.recordedSampleRateHz,
+    decimation: m?.channelFilter?.decimation ?? DEFAULT_REC_PARAMS.decimation,
+    gainDb: m?.recording?.rfGainDb ?? DEFAULT_REC_PARAMS.gainDb,
+    ppm: m?.recording?.ppm ?? null,
+    lpfCutoffHz: m?.channelFilter?.cutoffFrequencyHz ?? DEFAULT_REC_PARAMS.lpfCutoffHz,
+    lpfTransitionHz: m?.channelFilter?.transitionWidthHz ?? DEFAULT_REC_PARAMS.lpfTransitionHz,
+  };
+}
+
+function loadFileParamsMap(): Record<string, EditableRecordingParams> {
+  try {
+    const raw = localStorage.getItem(FILE_PARAMS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveFileParamsEntry(key: string, params: EditableRecordingParams): void {
+  try {
+    const map = loadFileParamsMap();
+    map[key] = params;
+    localStorage.setItem(FILE_PARAMS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const FORMULAS: FormulaItem[] = [
   { label: 'FM Discriminator', tex: 'f_i[n] = \\frac{f_s}{2\\pi}\\arg\\!\\left(x[n]x^*[n-1]\\right)' },
@@ -105,6 +153,9 @@ export function RtlSdrPage() {
   const [fileWarnings, setFileWarnings] = useState<string[]>([]);
   const [fileStats, setFileStats] = useState<CFileStatistics | null>(null);
   const [loadedSourceLabel, setLoadedSourceLabel] = useState<string>('fm_102_1_iq.cfile');
+  const [loadedFileKey, setLoadedFileKey] = useState<string>('fm_102_1_iq.cfile');
+  const [isLocalUpload, setIsLocalUpload] = useState(false);
+  const [recParams, setRecParams] = useState<EditableRecordingParams>(DEFAULT_REC_PARAMS);
   const recIqRef = useRef<{ i: Float32Array; q: Float32Array; fs: number; centerHz: number; capFs: number; decim: number } | null>(null);
 
   // Shared DSP results (mode-scoped so Live and Recorded never contaminate each other)
@@ -248,21 +299,24 @@ export function RtlSdrPage() {
       }
       const ct = cResp.headers.get('content-type');
       const buf = await cResp.arrayBuffer();
-      const recFs = loadedMeta?.recording?.fileSampleRateHz ?? loadedMeta?.fileSink?.sampleRateHz ?? loadedMeta?.recordedSampleRateHz ?? 240_000;
-      const centerHz = loadedMeta?.recording?.centerFrequencyHz ?? loadedMeta?.centerFreqHz ?? 102_100_000;
-      const capFs = loadedMeta?.recording?.hardwareSampleRateHz ?? loadedMeta?.channelFilter?.inputSampleRateHz ?? loadedMeta?.captureSampleRateHz ?? 2_400_000;
-      const decim = loadedMeta?.channelFilter?.decimation ?? 10;
+      const metaDefaults = paramsFromMeta(loadedMeta);
+      const fileKey = loadedMeta?.recording?.filename ?? loadedMeta?.file ?? 'fm_102_1_iq.cfile';
+      const savedMap = loadFileParamsMap();
+      const activeParams = savedMap[fileKey] ?? metaDefaults;
+      setIsLocalUpload(false);
+      setLoadedFileKey(fileKey);
+      setLoadedSourceLabel(fileKey);
+      setRecParams(activeParams);
 
-      setLoadedSourceLabel(loadedMeta?.recording?.filename ?? loadedMeta?.file ?? 'fm_102_1_iq.cfile');
       postToWorker({
         type: 'validate_and_process_cfile',
         requestId: ++reqIdRef.current,
         buffer: buf,
         contentType: ct,
-        recordedSampleRateHz: recFs,
-        centerFreqHz: centerHz,
-        originalCaptureRateHz: capFs,
-        decimationApplied: decim,
+        recordedSampleRateHz: activeParams.recordedSampleRateHz,
+        centerFreqHz: activeParams.centerFreqHz,
+        originalCaptureRateHz: activeParams.captureSampleRateHz,
+        decimationApplied: activeParams.decimation,
         expectedSha256: loadedMeta?.captureStatistics?.sha256 ?? loadedMeta?.sha256 ?? null,
         wbfm: wbfmCfgRef.current,
         waterfallFftSize: wfParamsRef.current.wfFftSize,
@@ -289,20 +343,22 @@ export function RtlSdrPage() {
       setFileError(null);
       try {
         const buf = await file.arrayBuffer();
-        const recFs = meta?.recording?.fileSampleRateHz ?? meta?.fileSink?.sampleRateHz ?? meta?.recordedSampleRateHz ?? 240_000;
-        const centerHz = meta?.recording?.centerFrequencyHz ?? meta?.centerFreqHz ?? 102_100_000;
-        const capFs = meta?.recording?.hardwareSampleRateHz ?? meta?.channelFilter?.inputSampleRateHz ?? meta?.captureSampleRateHz ?? 2_400_000;
-        const decim = meta?.channelFilter?.decimation ?? 10;
+        const fileKey = `${file.name}:${file.size}`;
+        const savedMap = loadFileParamsMap();
+        const activeParams = savedMap[fileKey] ?? paramsFromMeta(meta);
+        setIsLocalUpload(true);
+        setLoadedFileKey(fileKey);
         setLoadedSourceLabel(file.name);
+        setRecParams(activeParams);
         postToWorker({
           type: 'validate_and_process_cfile',
           requestId: ++reqIdRef.current,
           buffer: buf,
           contentType: file.type || 'application/octet-stream',
-          recordedSampleRateHz: recFs,
-          centerFreqHz: centerHz,
-          originalCaptureRateHz: capFs,
-          decimationApplied: decim,
+          recordedSampleRateHz: activeParams.recordedSampleRateHz,
+          centerFreqHz: activeParams.centerFreqHz,
+          originalCaptureRateHz: activeParams.captureSampleRateHz,
+          decimationApplied: activeParams.decimation,
           expectedSha256: null,
           wbfm: wbfmCfgRef.current,
           waterfallFftSize: wfParamsRef.current.wfFftSize,
@@ -336,26 +392,50 @@ export function RtlSdrPage() {
     };
   }, [mode, fetchRecordedAsset, stopAudio]);
 
-  // Reprocess Recorded IQ when WBFM or waterfall settings change
+  // Reprocess Recorded IQ when WBFM, waterfall, or editable per-file capture params change
   useEffect(() => {
     if (mode !== 'recorded' || !recIqRef.current) return;
-    const { i, q, fs, centerHz, capFs, decim } = recIqRef.current;
+    const { i, q } = recIqRef.current;
+    recIqRef.current.fs = recParams.recordedSampleRateHz;
+    recIqRef.current.centerHz = recParams.centerFreqHz;
+    recIqRef.current.capFs = recParams.captureSampleRateHz;
+    recIqRef.current.decim = recParams.decimation;
     postToWorker({
       type: 'reprocess_iq',
       requestId: ++reqIdRef.current,
       source: 'recorded',
       i,
       q,
-      sampleRateHz: fs,
-      centerFreqHz: centerHz,
-      originalCaptureRateHz: capFs,
-      decimationApplied: decim,
+      sampleRateHz: recParams.recordedSampleRateHz,
+      centerFreqHz: recParams.centerFreqHz,
+      originalCaptureRateHz: recParams.captureSampleRateHz,
+      decimationApplied: recParams.decimation,
       wbfm: wbfmCfg,
       waterfallFftSize: wfFftSize,
       waterfallOverlap: wfOverlap,
       waterfallWindow: wfWindow,
     });
-  }, [mode, wbfmCfg, wfFftSize, wfOverlap, wfWindow, postToWorker]);
+  }, [mode, recParams, wbfmCfg, wfFftSize, wfOverlap, wfWindow, postToWorker]);
+
+  const handleRecParamsChange = useCallback(
+    (next: EditableRecordingParams) => {
+      setRecParams(next);
+      saveFileParamsEntry(loadedFileKey, next);
+    },
+    [loadedFileKey],
+  );
+
+  const handleResetRecParams = useCallback(() => {
+    const defaults = paramsFromMeta(meta);
+    setRecParams(defaults);
+    try {
+      const map = loadFileParamsMap();
+      delete map[loadedFileKey];
+      localStorage.setItem(FILE_PARAMS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+  }, [meta, loadedFileKey]);
 
   // Local Python service handlers
   const handleCheckService = useCallback(async () => {
@@ -581,9 +661,7 @@ export function RtlSdrPage() {
   }, [resetCounter, handleResetPage]);
 
   // Display RF Spectrum derived from whichever mode holds real data
-  const rfCenterHz = mode === 'live'
-    ? liveCfg.centerFreqHz
-    : (meta?.recording?.centerFrequencyHz ?? meta?.centerFreqHz ?? 102_100_000);
+  const rfCenterHz = mode === 'live' ? liveCfg.centerFreqHz : recParams.centerFreqHz;
 
   const rfSpectrum = useMemo(() => {
     if (mode === 'live' && liveFrontEnd) return liveFrontEnd.inputSpectrum;
@@ -755,6 +833,10 @@ export function RtlSdrPage() {
               fileWarnings={fileWarnings}
               fileStats={fileStats}
               loadedSourceLabel={loadedSourceLabel}
+              isLocalUpload={isLocalUpload}
+              params={recParams}
+              onParamsChange={handleRecParamsChange}
+              onResetParams={handleResetRecParams}
               onRetryFetch={() => void fetchRecordedAsset()}
               onSelectLocalFile={(f) => void handleSelectLocalFile(f)}
             />
@@ -776,7 +858,7 @@ export function RtlSdrPage() {
                   onChange={(e) => setWbfmCfg({ ...wbfmCfg, deemphasis: e.target.value as DeemphasisKind })}
                   className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] font-mono text-[var(--text-primary)]"
                 >
-                  <option value="50us">50 μs (Europe / Asia / India)</option>
+                  <option value="50us">50 μs (Ethiopia / Europe / Africa / Asia)</option>
                   <option value="75us">75 μs (North America)</option>
                   <option value="off">Off (Bypassed)</option>
                 </select>

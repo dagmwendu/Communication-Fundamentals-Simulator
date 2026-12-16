@@ -1,11 +1,30 @@
-import { useMemo, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, FileAudio2, RefreshCw, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileAudio2,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
 import { BodePlot } from '../../plots';
 import {
   reconstructGnuRadioCaptureLpf,
   type CFileStatistics,
   type RecordingMeta,
 } from '../../../engine/rtlSdrLab';
+
+export interface EditableRecordingParams {
+  centerFreqHz: number;
+  captureSampleRateHz: number;
+  recordedSampleRateHz: number;
+  decimation: number;
+  gainDb: number | null;
+  ppm: number | null;
+  lpfCutoffHz: number;
+  lpfTransitionHz: number;
+}
 
 export interface RecordedInfoPanelProps {
   meta: RecordingMeta | null;
@@ -15,6 +34,10 @@ export interface RecordedInfoPanelProps {
   fileWarnings: string[];
   fileStats: CFileStatistics | null;
   loadedSourceLabel: string;
+  isLocalUpload: boolean;
+  params: EditableRecordingParams;
+  onParamsChange: (next: EditableRecordingParams) => void;
+  onResetParams: () => void;
   onRetryFetch: () => void;
   onSelectLocalFile: (file: File) => void;
 }
@@ -27,27 +50,36 @@ export function RecordedInfoPanel({
   fileWarnings,
   fileStats,
   loadedSourceLabel,
+  isLocalUpload,
+  params,
+  onParamsChange,
+  onResetParams,
   onRetryFetch,
   onSelectLocalFile,
 }: RecordedInfoPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [editing, setEditing] = useState(false);
 
-  const captureFs = meta?.recording?.hardwareSampleRateHz ?? meta?.channelFilter?.inputSampleRateHz ?? meta?.captureSampleRateHz ?? 2_400_000;
-  const recFs = meta?.recording?.fileSampleRateHz ?? meta?.fileSink?.sampleRateHz ?? meta?.recordedSampleRateHz ?? 240_000;
-  const cutoffHz = meta?.channelFilter?.cutoffFrequencyHz ?? 100_000;
-  const transHz = meta?.channelFilter?.transitionWidthHz ?? 30_000;
-  const decim = meta?.channelFilter?.decimation ?? 10;
-  const centerFreqHz = meta?.recording?.centerFrequencyHz ?? meta?.centerFreqHz ?? null;
-  const gainDb = meta?.recording?.rfGainDb ?? null;
-  const ppm = meta?.recording?.ppm ?? null;
-  const formatVerification = meta?.recording?.formatVerification ?? null;
+  // Automatically open parameter editor when a custom local .cfile is uploaded
+  useEffect(() => {
+    if (isLocalUpload) setEditing(true);
+  }, [isLocalUpload, loadedSourceLabel]);
+
+  const formatVerification = isLocalUpload
+    ? 'LOCAL_USER_CFILE_VALIDATED'
+    : (meta?.recording?.formatVerification ?? null);
 
   const reconstructedLpf = useMemo(
-    () => reconstructGnuRadioCaptureLpf(captureFs, cutoffHz, transHz, decim),
-    [captureFs, cutoffHz, transHz, decim],
+    () =>
+      reconstructGnuRadioCaptureLpf(
+        Math.max(100_000, params.captureSampleRateHz),
+        Math.max(5_000, params.lpfCutoffHz),
+        Math.max(2_000, params.lpfTransitionHz),
+        Math.max(1, params.decimation),
+      ),
+    [params.captureSampleRateHz, params.lpfCutoffHz, params.lpfTransitionHz, params.decimation],
   );
 
-  // Restrict Bode plot to 0..350 kHz so passband (85 kHz), transition (85-115 kHz), and ±120 kHz alias edge are crystal clear
   const zoomed = useMemo(() => {
     const f: number[] = [];
     const m: number[] = [];
@@ -59,6 +91,14 @@ export function RecordedInfoPanel({
     }
     return { freqHz: f, magnitudeDb: m };
   }, [reconstructedLpf]);
+
+  const update = <K extends keyof EditableRecordingParams>(key: K, val: EditableRecordingParams[K]) => {
+    onParamsChange({ ...params, [key]: val });
+  };
+
+  const displayDurationSec = fileStats
+    ? fileStats.complexSamples / Math.max(1, params.recordedSampleRateHz)
+    : null;
 
   return (
     <div className="space-y-4">
@@ -72,6 +112,19 @@ export function RecordedInfoPanel({
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="toggle-edit-rec-params"
+              onClick={() => setEditing((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-medium cursor-pointer ${
+                editing
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 text-[var(--accent-primary)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] text-[var(--text-primary)] hover:opacity-90'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              {editing ? 'Done Editing' : 'Edit Parameters'}
+            </button>
             <button
               type="button"
               onClick={onRetryFetch}
@@ -118,6 +171,11 @@ export function RecordedInfoPanel({
               status: {formatVerification}
             </span>
           )}
+          {isLocalUpload && (
+            <span className="font-mono text-[10px] text-[var(--accent-primary)]">
+              (custom file parameters saved per file in localStorage)
+            </span>
+          )}
         </div>
 
         {(metaError || fileError) && (
@@ -142,30 +200,199 @@ export function RecordedInfoPanel({
           </div>
         ))}
 
-        {/* Read-only Capture Metadata */}
+        {/* Summary cards (always reflect the active editable params for this .cfile) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
           <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
             <div className="text-[var(--text-muted)] text-[10px]">RF Center</div>
             <div className="text-[var(--text-primary)]">
-              {centerFreqHz !== null ? `${(centerFreqHz / 1e6).toFixed(3)} MHz` : 'Unknown'}
+              {(params.centerFreqHz / 1e6).toFixed(3)} MHz
             </div>
           </div>
           <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
             <div className="text-[var(--text-muted)] text-[10px]">Capture Rate</div>
-            <div className="text-[var(--text-primary)]">{(captureFs / 1e6).toFixed(3)} MS/s</div>
+            <div className="text-[var(--text-primary)]">
+              {(params.captureSampleRateHz / 1e6).toFixed(3)} MS/s
+            </div>
           </div>
           <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
             <div className="text-[var(--text-muted)] text-[10px]">Recorded Rate</div>
-            <div className="text-[var(--text-primary)]">{(recFs / 1e3).toFixed(1)} kS/s (÷{decim})</div>
+            <div className="text-[var(--text-primary)]">
+              {(params.recordedSampleRateHz / 1e3).toFixed(1)} kS/s (÷{params.decimation})
+            </div>
           </div>
           <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
             <div className="text-[var(--text-muted)] text-[10px]">Gain / PPM</div>
             <div className="text-[var(--text-primary)]">
-              {gainDb !== null ? `${gainDb} dB` : 'Unconfirmed'} /{' '}
-              {ppm !== null ? `${ppm}` : 'N/A'}
+              {params.gainDb !== null ? `${params.gainDb} dB` : 'Unconfirmed'} /{' '}
+              {params.ppm !== null ? `${params.ppm}` : 'N/A'}
             </div>
           </div>
         </div>
+
+        {/* Editable Per-File Parameters Editor */}
+        {editing && (
+          <div
+            data-testid="recorded-params-editor"
+            className="rounded-md border border-[var(--accent-primary)]/40 bg-[var(--bg-surface-muted)] p-3 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                Parameters for <code className="font-mono">{loadedSourceLabel}</code>
+              </div>
+              <button
+                type="button"
+                onClick={onResetParams}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset to Metadata
+              </button>
+            </div>
+
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Raw <code className="font-mono">.cfile</code> files contain interleaved float32 I/Q with no header. Adjust these values to match how <strong>this specific recording</strong> was captured — changing Recorded Rate immediately re-processes the spectrum, waterfall, PLL, and audio.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">RF Center (MHz)</span>
+                <input
+                  type="number"
+                  data-testid="rec-param-rf-center"
+                  step={0.1}
+                  min={0.1}
+                  max={6000}
+                  value={Number((params.centerFreqHz / 1e6).toFixed(4))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) update('centerFreqHz', v * 1e6);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">Capture Rate (MS/s)</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0.1}
+                  max={20}
+                  value={Number((params.captureSampleRateHz / 1e6).toFixed(3))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0.1) update('captureSampleRateHz', v * 1e6);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">Recorded Rate (kS/s)</span>
+                <input
+                  type="number"
+                  data-testid="rec-param-rate"
+                  step={10}
+                  min={20}
+                  max={5000}
+                  value={Number((params.recordedSampleRateHz / 1e3).toFixed(1))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 20) update('recordedSampleRateHz', v * 1e3);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">Capture Decimation (÷M)</span>
+                <input
+                  type="number"
+                  step={1}
+                  min={1}
+                  max={64}
+                  value={params.decimation}
+                  onChange={(e) => {
+                    const v = Math.floor(Number(e.target.value));
+                    if (Number.isFinite(v) && v >= 1) update('decimation', v);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">RF Gain (dB, blank = unknown)</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={0}
+                  max={60}
+                  value={params.gainDb ?? ''}
+                  placeholder="Unknown"
+                  onChange={(e) => {
+                    if (e.target.value === '') update('gainDb', null);
+                    else {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) update('gainDb', v);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">PPM Offset (blank = N/A)</span>
+                <input
+                  type="number"
+                  step={1}
+                  min={-200}
+                  max={200}
+                  value={params.ppm ?? ''}
+                  placeholder="N/A"
+                  onChange={(e) => {
+                    if (e.target.value === '') update('ppm', null);
+                    else {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) update('ppm', v);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">Capture LPF Cutoff (kHz)</span>
+                <input
+                  type="number"
+                  step={5}
+                  min={5}
+                  max={500}
+                  value={Number((params.lpfCutoffHz / 1e3).toFixed(1))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 5) update('lpfCutoffHz', v * 1e3);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[var(--text-muted)]">LPF Transition Width (kHz)</span>
+                <input
+                  type="number"
+                  step={5}
+                  min={2}
+                  max={200}
+                  value={Number((params.lpfTransitionHz / 1e3).toFixed(1))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 2) update('lpfTransitionHz', v * 1e3);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                />
+              </label>
+            </div>
+          </div>
+        )}
 
         {/* Measured Binary Statistics (only shown once a real .cfile is validated!) */}
         {fileStats && (
@@ -176,7 +403,9 @@ export function RecordedInfoPanel({
             </div>
             <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
               <div className="text-[var(--text-muted)] text-[10px]">Duration</div>
-              <div className="text-[var(--text-primary)]">{fileStats.durationSec.toFixed(2)} s</div>
+              <div className="text-[var(--text-primary)]">
+                {displayDurationSec !== null ? `${displayDurationSec.toFixed(2)} s` : '—'}
+              </div>
             </div>
             <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
               <div className="text-[var(--text-muted)] text-[10px]">RMS / DC</div>
@@ -210,14 +439,14 @@ export function RecordedInfoPanel({
         </div>
 
         <p className="text-xs text-[var(--text-secondary)]">
-          The file sink sits <strong>after</strong> the complex Hamming LPF (<code className="font-mono">fc = {(cutoffHz / 1e3).toFixed(0)} kHz</code> transition center, <code className="font-mono">tw = {(transHz / 1e3).toFixed(0)} kHz</code>, passband edge <code className="font-mono">{(reconstructedLpf.passbandEdgeHz / 1e3).toFixed(0)} kHz</code>, stopband edge <code className="font-mono">{(reconstructedLpf.stopbandEdgeHz / 1e3).toFixed(0)} kHz</code>) and <code className="font-mono">÷{decim}</code> decimation. Pre-filter waveforms are honestly reported as <em>N/A — completed during capture</em>.
+          The file sink sits <strong>after</strong> the complex Hamming LPF (<code className="font-mono">fc = {(params.lpfCutoffHz / 1e3).toFixed(0)} kHz</code> transition center, <code className="font-mono">tw = {(params.lpfTransitionHz / 1e3).toFixed(0)} kHz</code>, passband edge <code className="font-mono">{(reconstructedLpf.passbandEdgeHz / 1e3).toFixed(0)} kHz</code>, stopband edge <code className="font-mono">{(reconstructedLpf.stopbandEdgeHz / 1e3).toFixed(0)} kHz</code>) and <code className="font-mono">÷{params.decimation}</code> decimation. Pre-filter waveforms are honestly reported as <em>N/A — completed during capture</em>.
         </p>
 
         <BodePlot
           title="Reconstructed Capture LPF Response (GNU Radio Hamming firdes.low_pass)"
           freqHz={zoomed.freqHz}
           magnitudeDb={zoomed.magnitudeDb}
-          cutoffHz={cutoffHz}
+          cutoffHz={params.lpfCutoffHz}
           height={220}
           testId="recorded-lpf-bode"
         />
@@ -234,7 +463,7 @@ export function RecordedInfoPanel({
             <div className="text-[var(--text-primary)]">-{reconstructedLpf.stopbandAttenDb.toFixed(1)} dB</div>
           </div>
           <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-2.5 py-1.5">
-            <div className="text-[var(--text-muted)] text-[10px]">At ±120 kHz Nyquist</div>
+            <div className="text-[var(--text-muted)] text-[10px]">At ±{Math.round(params.captureSampleRateHz / (2 * Math.max(1, params.decimation)) / 1000)} kHz Nyquist</div>
             <div className="text-[var(--text-primary)]">
               {reconstructedLpf.attenAtOutputNyquistDb !== null
                 ? `${reconstructedLpf.attenAtOutputNyquistDb.toFixed(1)} dB`

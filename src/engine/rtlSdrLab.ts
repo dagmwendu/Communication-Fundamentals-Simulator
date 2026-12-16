@@ -473,22 +473,34 @@ export function sha256HexSync(data: Uint8Array): string {
 }
 
 function looksLikeHtmlFallback(bytes: Uint8Array, contentType?: string | null): boolean {
-  if (contentType && contentType.toLowerCase().includes('text/html')) return true;
   const headLen = Math.min(bytes.length, 64);
   let head = '';
+  let hasNull = false;
   for (let i = 0; i < headLen; i++) {
     const ch = bytes[i];
-    if (ch === 0) return false;
+    if (ch === 0) {
+      hasNull = true;
+      break;
+    }
     head += String.fromCharCode(ch);
   }
-  const trimmed = head.trimStart().toLowerCase();
-  return (
-    trimmed.startsWith('<!doctype html') ||
-    trimmed.startsWith('<html') ||
-    trimmed.startsWith('<head') ||
-    trimmed.startsWith('<body') ||
-    trimmed.startsWith('<!--')
-  );
+  if (!hasNull) {
+    const trimmed = head.trimStart().toLowerCase();
+    if (
+      trimmed.startsWith('<!doctype html') ||
+      trimmed.startsWith('<html') ||
+      trimmed.startsWith('<head') ||
+      trimmed.startsWith('<body') ||
+      trimmed.startsWith('<!--')
+    ) {
+      return true;
+    }
+  }
+  // Only trust Content-Type: text/html alone when payload is small or not clearly binary float32
+  if (contentType && contentType.toLowerCase().includes('text/html') && !hasNull && bytes.length < 16_384) {
+    return true;
+  }
+  return false;
 }
 
 export function validateAndParseCFile(
