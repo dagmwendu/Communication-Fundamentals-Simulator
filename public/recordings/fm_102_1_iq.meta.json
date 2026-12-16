@@ -4,9 +4,11 @@
     "format": "complex_float32",
     "iqOrdering": "interleaved_IQ",
     "endianness": "little",
+    "formatVerification": "PENDING_BINARY_VALIDATION_FILE_NOT_PRESENT_IN_WORKSPACE",
     "centerFrequencyHz": 102100000,
     "hardwareSampleRateHz": 2400000,
     "fileSampleRateHz": 240000,
+    "sampleRateSource": "SUPPLIED_GNU_RADIO_FILE_SINK_CONFIG_GRC_UNAVAILABLE",
     "rfGainDb": 35,
     "source": "Physical RTL-SDR",
     "captureSoftware": "GNU Radio Companion"
@@ -15,15 +17,17 @@
     "type": "Complex Low Pass FIR",
     "inputSampleRateHz": 2400000,
     "cutoffFrequencyHz": 100000,
+    "cutoffDefinition": "CENTER_OF_TRANSITION_BAND",
     "transitionWidthHz": 30000,
     "window": "Hamming",
     "decimation": 10,
     "gain": 1.0,
     "outputSampleRateHz": 240000,
-    "alreadyApplied": true
+    "alreadyApplied": true,
+    "tapCount": null
   },
   "fileSink": {
-    "position": "AFTER_CHANNEL_FILTER",
+    "position": "AFTER_COMPLEX_LPF_DECIMATION",
     "sampleRateHz": 240000,
     "filterAlreadyApplied": true,
     "decimationAlreadyApplied": true,
@@ -33,6 +37,7 @@
   "captureStatistics": {
     "fileSizeBytes": null,
     "complexSampleCount": null,
-    "durationSeconds": null
+    "durationSeconds": null,
+    "sha256": null
   }
 }

@@ -1,0 +1,4 @@
+# Local native RTL-SDR receive-only helper service dependencies
+aiohttp>=3.9,<4.0
+pyrtlsdr>=0.3.0
+numpy>=1.26

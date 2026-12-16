@@ -137,3 +137,29 @@
   - `lint_applet` (`tsc --noEmit`): **Clean, 0 errors**.
   - Headless Chromium browser verification (`playwright-cli`): Verified `deskOv: 0` (`1440×900`), `mobOv: 0` (`390×844`), `defCount: 0` (inspector collapsed on load), `nlOpen: 1` (center click opens inspector), close button collapses cleanly, Switching/Direct/Coherent schematics & `Signal Analysis` tab, Dark mode, `φ = 90°` (`1.00×` Envelope vs `-0.00×` Coherent), `Δf = +80 Hz` (`0.74×` Envelope / `92%` in Rx BPF vs `r = -0.20` Coherent beating), and **`0` console errors / `0` warnings**.
 
+
+
+---
+
+## Upgrade: Flexible RTL-SDR Laboratory (Live Hardware + Recorded GNU Radio I/Q + Shared WBFM Receiver)
+
+**Date:** 2026-12-16
+**Scope:** Strictly ONLY the RTL-SDR topic (`public/recordings/fm_102_1_iq.meta.json`, `rtl_sdr_local/*`, `src/engine/rtlSdrLab*.ts`, `src/components/real/RtlSdrPage.tsx`, `src/components/real/lab/*`). No other course topic, sidebar structure, or `src/engine/rtlSdr.ts` was modified.
+
+### Key Changes
+- **Two strict real operating modes only:** `LIVE RTL-SDR` and `RECORDED GNU RADIO FM I/Q`. Removed WebUSB/WinUSB browser UI and synthetic mode/fallback completely.
+- **Native local Python service (`rtl_sdr_local/`):** Loopback-only (`127.0.0.1:8765`), strict Host check, Origin allowlist, per-session pairing token (`X-SDR-Token` / `?token=`), REST control endpoints, and binary `IQB2` WebSocket (`/ws/iq`). Syntax-checked via `python3 -m py_compile`.
+- **Honest recording metadata (`public/recordings/fm_102_1_iq.meta.json`):** Duplicate-free schema with `PENDING_BINARY_VALIDATION_FILE_NOT_PRESENT_IN_WORKSPACE`, `cutoffDefinition: "CENTER_OF_TRANSITION_BAND"`, `tapCount: null`, and `captureStatistics` fields set to `null`. Neither `fm_102_1_iq.cfile` nor `docs/fm_102_1_capture.grc` exists in this workspace.
+- **Pure DSP Engine & Worker (`src/engine/rtlSdrLab.ts`, `src/engine/rtlSdrLab.worker.ts`, `src/engine/rtlSdrLabClient.ts`):**
+  - Pure-JS SHA-256 + binary `.cfile` validator (explicitly rejects HTML SPA fallback, empty files, misaligned byte counts, non-finite samples).
+  - GNU Radio Hamming LPF reconstructor (`fc = 100 kHz` center of transition, `tw = 30 kHz`, `193` reconstructed taps, `-47.7 dB` at `±120 kHz`).
+  - All 6 live front-end architectures genuinely executed in DSP (`staged-ddc`, `freq-xlating-fir`, `direct-centered`, `rational-resampler`, `wideband-monitor`, `custom-chain` + live Nyquist/rate validator).
+  - Shared 10-stage WBFM receiver (bypasses capture LPF & `×10` decimation in Recorded mode, arc discriminator, MPX analysis, zero-phase-shift 19 kHz biquad + 2nd-order PI PLL driving coherent 38 kHz `L-R` stereo decode with mono fallback, honest 57 kHz RDS spectral energy check, audio LPF, selectable `50 μs`/`75 μs`/`off` de-emphasis, 16-bit PCM stereo WAV export, STFT waterfall & audio spectrogram matrices).
+- **Modular UI (`src/components/real/RtlSdrPage.tsx`, `src/components/real/lab/*`):** `LiveControlPanel`, `RecordedInfoPanel` (includes optional local `.cfile` file picker), `WbfmStageInspector`, `RecoveredAudioPlayer`, `HeatmapSpectrogramPlot`.
+
+### Verification Summary
+- `python3 -m py_compile rtl_sdr_local/*.py`: **PASS**
+- `npx --yes tsx --test src/engine/*.test.ts`: **151 / 151 PASS** (18 suites, including 11 new `rtlSdrLab` tests)
+- `compile_applet` & `lint_applet` (`tsc --noEmit`): **PASS (0 errors)**
+- Live Playwright verification (`http://localhost:3000`): Verified exact 2 tabs, zero WebUSB/synthetic mode text, honest HTML-fallback rejection for missing `fm_102_1_iq.cfile`, nested metadata rendering (`102.100 MHz`, `2.400 MS/s`, `240.0 kS/s`, `35 dB`), 6 architecture cards + custom chain builder, light/dark themes, desktop `1440×900` (`overflowX: 0`), mobile `390×844` (`overflowX: 0`), **0 console errors / 0 warnings**.
+- **Not yet verified:** Physical RTL-SDR dongle streaming & real `fm_102_1_iq.cfile` audio recovery (neither physical hardware nor the `.cfile`/`.grc` files exist in this workspace).

@@ -1,0 +1,1776 @@
+
+# PROFESSIONAL IMPLEMENTATION PROMPT
+# FLEXIBLE RTL-SDR LABORATORY — LIVE HARDWARE + RECORDED GNU RADIO I/Q + SHARED WBFM RECEIVER
+
+## 0. ROLE AND PROJECT CONTEXT
+
+Act as a senior Software Defined Radio (SDR) engineer, RF receiver engineer, GNU Radio developer, DSP engineer, Python developer, and frontend software architect.
+
+I am developing an existing Communication Systems Simulator for an Electrical and Computer Engineering course.
+
+Your task is to upgrade ONLY the existing RTL-SDR topic in my existing Google AI Studio application.
+
+The application already has:
+- An established interface and sidebar.
+- Existing communication-systems learning topics.
+- An existing RTL-SDR page.
+- Signal-processing components.
+- Spectrum and waterfall visualizations.
+- An existing WBFM processing foundation.
+
+Use the existing application and its attached screen recording as the reference.
+
+IMPORTANT:
+- Do not create a new application.
+- Do not rebuild the entire simulator.
+- Do not replace the existing RTL-SDR topic with an unrelated interface.
+- Preserve the existing application architecture, design language, themes, and navigation.
+- Inspect and reuse existing components before creating new ones.
+- Modify only the RTL-SDR topic and the files genuinely required to support it.
+- Do not break other communication-systems modules.
+
+Your job is to IMPLEMENT the improvements in the existing project, not merely write a proposal.
+
+---
+
+# PHASE 1 — INSPECT THE EXISTING PROJECT AND VERIFY THE RECORDING
+
+Before modifying application code, inspect the repository and existing RTL-SDR implementation.
+
+Expected repository structure:
+
+communication-simulator/
+|
+|-- public/
+|   |-- recordings/
+|       |-- fm_102_1_iq.cfile
+|       |-- fm_102_1_iq.meta.json
+|
+|-- rtl_sdr_local/
+|   |-- Python receiver service and supporting files
+|
+|-- docs/
+|   |-- fm_102_1_capture.grc
+|   |-- STATE.md
+|
+|-- existing application files
+
+Use the actual paths if the repository structure differs.
+
+Do not move or duplicate existing project assets unnecessarily.
+
+## 1.1 Verify the CFile
+
+Inspect:
+
+public/recordings/fm_102_1_iq.cfile
+
+Perform the following checks:
+
+1. File exists.
+2. Exact byte size.
+3. File is accessible as a binary asset.
+4. Actual data format.
+5. Complex I/Q representation.
+6. I/Q ordering.
+7. Endianness.
+8. Number of complex samples.
+9. Whether the file length is consistent with the declared sample format.
+10. Whether all samples contain finite numerical values.
+11. I and Q minimum, maximum, mean and RMS.
+12. Complex magnitude distribution.
+13. DC offset.
+14. Possible clipping or abnormal sample values.
+15. SHA-256 checksum for recording integrity.
+
+The expected GNU Radio recording format is complex float32.
+
+For interleaved complex float32:
+
+- I occupies 4 bytes.
+- Q occupies 4 bytes.
+- One complex sample occupies 8 bytes.
+
+Calculate:
+
+complexSampleCount = fileSizeBytes / 8
+
+Only use this calculation after confirming the actual format and checking that the file size is divisible by 8.
+
+Do not assume the file extension proves its data format.
+
+Do not convert, rewrite, normalize, truncate, or otherwise modify the original CFile.
+
+Keep the original file unchanged.
+
+## 1.2 Verify the Actual GNU Radio Capture Configuration
+
+The supplied GNU Radio File Sink description establishes the intended connection:
+
+Physical RTL-SDR
+→ Complex Low Pass Filter
+→ Decimation by 10
+→ File Sink
+
+The File Sink receives the filtered output, not the original 2.4 MS/s source stream.
+
+Use the following capture configuration:
+
+| Parameter | Value |
+|---|---:|
+| RF center frequency | 102.1 MHz |
+| RTL-SDR hardware sample rate | 2.4 MS/s |
+| Tuner gain | 35 dB |
+| Complex LPF cutoff parameter | 100 kHz |
+| Transition width | 30 kHz |
+| Window | Hamming |
+| Decimation | 10 |
+| Filter gain | 1.0 |
+| File Sink input rate | 240 kS/s |
+| Expected CFile sample rate | 240 kS/s |
+| Append file | Overwrite |
+| Unbuffered | Off |
+
+The expected capture path is:
+
+2.4 MS/s raw complex I/Q
+→ Complex Low Pass FIR
+→ Decimation ×10
+→ 240 kS/s complex I/Q
+→ File Sink
+→ fm_102_1_iq.cfile
+
+IMPORTANT:
+
+Treat 240 kS/s as the expected CFile sample rate based on the supplied File Sink connection.
+
+Inspect the original .grc flowgraph when available and confirm that its connection agrees with this configuration.
+
+If the actual flowgraph contradicts these settings, report the discrepancy and use the verified flowgraph configuration.
+
+A headerless CFile does not internally store its sample rate. Establish the rate from the actual capture configuration rather than attempting to guess it from the binary.
+
+If the GRC file is unavailable, explicitly distinguish the sample rate established from the supplied capture configuration from properties independently proven by the binary.
+
+## 1.3 Important FIR Filter Interpretation
+
+For the standard GNU Radio FIR low-pass design using the firdes.low_pass convention:
+
+The cutoff frequency is the centre of the transition band.
+
+For the supplied parameters:
+
+- Cutoff parameter: 100 kHz.
+- Transition width: 30 kHz.
+- Approximate transition band: 85–115 kHz.
+
+Do not automatically describe 100 kHz as the exact passband edge.
+
+Inspect the actual filter coefficients when possible.
+
+Calculate and display the actual frequency response.
+
+Evaluate:
+- Passband ripple.
+- Transition characteristics.
+- Stopband attenuation.
+- Attenuation around the output Nyquist boundary of ±120 kHz.
+- Potential aliasing after decimation.
+
+Do not assume that the filter provides adequate alias rejection merely because decimation by 10 is configured.
+
+If the original filter coefficients are unavailable, reconstruct the response only when the exact design parameters and implementation are known. Label reconstructed results accordingly.
+
+If the response is inadequate, explain the limitation instead of claiming that the original filter is ideal.
+
+## 1.4 Expected Recording Duration
+
+For complex float32:
+
+recordingDurationSeconds =
+complexSampleCount / 240000
+
+The previously observed file size was approximately 19.2 MB.
+
+At 240 kS/s and 8 bytes per complex sample:
+
+240000 × 8 = 1,920,000 bytes per second.
+
+A file containing approximately 19.2 million bytes would therefore represent approximately 10 seconds.
+
+This is an estimate, not a verified recording duration.
+
+Calculate the actual duration using the exact file size and verified sample format.
+
+Never fabricate additional samples or recording duration.
+
+## 1.5 Correct Metadata Structure
+
+Inspect:
+
+public/recordings/fm_102_1_iq.meta.json
+
+The metadata must not contain duplicate JSON keys.
+
+Use this structure as the expected configuration:
+
+{
+  "recording": {
+    "filename": "fm_102_1_iq.cfile",
+    "format": "complex_float32",
+    "iqOrdering": "interleaved_IQ",
+    "endianness": "little",
+    "formatVerification": "PENDING_BINARY_VALIDATION",
+    "centerFrequencyHz": 102100000,
+    "hardwareSampleRateHz": 2400000,
+    "fileSampleRateHz": 240000,
+    "rfGainDb": 35,
+    "source": "Physical RTL-SDR",
+    "captureSoftware": "GNU Radio Companion"
+  },
+  "channelFilter": {
+    "type": "Complex Low Pass FIR",
+    "inputSampleRateHz": 2400000,
+    "cutoffFrequencyHz": 100000,
+    "cutoffDefinition": "CENTER_OF_TRANSITION_BAND",
+    "transitionWidthHz": 30000,
+    "window": "Hamming",
+    "decimation": 10,
+    "gain": 1.0,
+    "outputSampleRateHz": 240000,
+    "alreadyApplied": true,
+    "tapCount": null
+  },
+  "fileSink": {
+    "position": "AFTER_COMPLEX_LPF_DECIMATION",
+    "sampleRateHz": 240000,
+    "filterAlreadyApplied": true,
+    "decimationAlreadyApplied": true,
+    "appendMode": false,
+    "unbuffered": false
+  },
+  "captureStatistics": {
+    "fileSizeBytes": null,
+    "complexSampleCount": null,
+    "durationSeconds": null,
+    "sha256": null
+  }
+}
+
+Update the verification fields and statistics using actual inspection results.
+
+Do not claim the sample format, file size or sample count is verified until it has actually been checked.
+
+---
+
+# PHASE 2 — EXACTLY TWO OPERATING MODES
+
+The RTL-SDR topic must contain exactly TWO operating modes.
+
+There must not be a third synthetic mode, synthetic fallback, simulated station mode, or artificial recording mode.
+
+## MODE 1 — LIVE RTL-SDR
+
+A genuine physical RTL-SDR connected to the student's computer.
+
+Signal path:
+
+Physical RTL-SDR
+→ Local Python receiver service
+→ Localhost binary I/Q transport
+→ Browser DSP processing worker
+→ Configurable live receiver front end
+→ Common WBFM receiver
+→ Actual recovered audio
+
+Live mode must be highly flexible.
+
+Students must be able to change:
+- Hardware settings.
+- Receiver architecture.
+- Digital frequency selection.
+- Filter design.
+- Sample-rate conversion.
+- Channel bandwidth.
+- Decimation.
+- WBFM processing parameters.
+- Audio settings.
+
+Do not make the live receiver dependent on the original 102.1 MHz recording configuration.
+
+## MODE 2 — RECORDED GNU RADIO FM I/Q
+
+Use the actual bundled file:
+
+public/recordings/fm_102_1_iq.cfile
+
+Signal path:
+
+Original bundled CFile
+→ Binary validation and loading
+→ Already-channelized 240 kS/s I/Q
+→ Common WBFM receiver
+→ Actual recovered audio
+
+The original recording has already undergone channel filtering and decimation during its GNU Radio capture.
+
+Do not repeat those operations automatically.
+
+Both modes must feed the same shared downstream WBFM processing implementation.
+
+---
+
+# PHASE 3 — LIVE RTL-SDR HARDWARE AND LOCAL PYTHON SERVICE
+
+## 3.1 Native Device Access
+
+The physical RTL-SDR must be controlled by a local native process.
+
+Do not use:
+
+- WebUSB.
+- Browser USB device selection.
+- Direct browser WinUSB.
+- Browser-side hardware-driver access.
+
+The computer's local Python service must own the physical SDR.
+
+Use an established RTL-SDR library and a compatible Python binding.
+
+Inspect existing project dependencies before choosing or adding new libraries.
+
+## 3.2 Local Project Structure
+
+Create:
+
+rtl_sdr_local/
+
+Include:
+
+- Python RTL-SDR receiver service.
+- Requirements file.
+- Device detection utility.
+- Device information utility.
+- Health-check utility.
+- Windows startup script.
+- Windows stop script if required.
+- Linux installation and startup instructions.
+- Hardware configuration documentation.
+- Troubleshooting guide.
+- Service configuration file.
+- Clear README.
+
+Keep this folder outside public/ because it contains executable native-service code, not browser assets.
+
+## 3.3 Hardware Management
+
+The local service must:
+
+1. Detect connected RTL-SDR devices.
+2. Enumerate device information.
+3. Select an available device.
+4. Open the physical device.
+5. Configure center frequency.
+6. Configure hardware sample rate.
+7. Configure tuner gain.
+8. Configure supported AGC.
+9. Configure PPM correction.
+10. Read actual hardware I/Q buffers.
+11. Validate incoming samples.
+12. Stream genuine binary samples.
+13. Stop and release the hardware cleanly.
+
+The service must query the actual device and driver capabilities.
+
+Do not assume all RTL-SDR models support identical:
+
+- Sample rates.
+- Gain values.
+- AGC features.
+- Tuner capabilities.
+- Frequency ranges.
+
+Display actual supported values.
+
+If a requested value is rejected or adjusted by the driver, report the actual configuration rather than displaying the requested value as successful.
+
+## 3.4 Initial Live Profile
+
+Use this as the initial default profile:
+
+| Parameter | Default |
+|---|---:|
+| Hardware center frequency | 102.1 MHz |
+| Hardware sample rate | 2.4 MS/s |
+| Tuner gain | 35 dB, if supported |
+| Digital tuning offset | 0 Hz |
+| Channel filter cutoff parameter | 100 kHz |
+| Transition width | 30 kHz |
+| Window | Hamming |
+| Decimation | 10 |
+| Expected channel rate | 240 kS/s |
+
+This profile matches the original GNU Radio capture configuration.
+
+IMPORTANT:
+
+This is only a starting profile.
+
+Do not hardcode these settings as the only available configuration.
+
+Students must be able to tune to other supported stations, change hardware sample rates, select different filter configurations and investigate different receiver architectures.
+
+## 3.5 Local Service API
+
+Implement:
+
+- GET /health
+- GET /devices
+- GET /devices/capabilities
+- POST /device/select
+- POST /configure
+- POST /stream/start
+- POST /stream/stop
+- WebSocket binary I/Q stream
+
+Bind only to:
+
+127.0.0.1
+
+Implement:
+
+- Origin allowlisting.
+- Host validation.
+- Local request protection.
+- WebSocket validation.
+- Stream lifecycle management.
+- Device locking.
+- Clean hardware release.
+- Safe disconnection handling.
+- Buffer-overrun reporting.
+- Connection status.
+
+Do not expose the local SDR service to the public network.
+
+## 3.6 Binary Streaming
+
+Use binary WebSocket frames.
+
+Do not transmit millions of sample values as JSON or text arrays.
+
+Define a clear stream protocol containing:
+
+- Sample representation.
+- Sample rate.
+- Center frequency.
+- Channel format.
+- Sequence number.
+- Chunk length.
+- Configuration identifier.
+
+Prefer raw unsigned RTL-SDR I/Q bytes when the native binding provides them, converting them to normalized complex float32 samples in the DSP worker.
+
+If the native API returns complex float32, transmit its actual binary representation and declare the byte order and I/Q layout.
+
+Use chunked buffers and suitable backpressure.
+
+Perform high-throughput DSP in a dedicated browser Web Worker rather than freezing the main UI thread.
+
+Track:
+- Received sample count.
+- Dropped buffers.
+- Sequence gaps.
+- Processing overruns.
+- Effective data throughput.
+
+Do not silently discard data or show a healthy stream when buffers are being lost.
+
+## 3.7 Frontend and DSP Integration
+
+Use the browser DSP worker as the primary signal-processing engine for both modes.
+
+For live mode:
+- Receive actual hardware I/Q.
+- Convert the stream into the internal complex-sample representation.
+- Apply the selected live receiver architecture.
+- Feed the result to the shared WBFM receiver.
+
+For recorded mode:
+- Fetch the real CFile.
+- Validate and parse the complex samples.
+- Bypass the original capture filtering and decimation.
+- Feed the resulting I/Q directly to the shared WBFM receiver.
+
+Reuse the same downstream WBFM DSP modules for both modes.
+
+Avoid implementing two separate WBFM algorithms.
+
+The browser worker must not generate synthetic I/Q or audio.
+
+## 3.8 Hosted Preview Limitations
+
+Test whether the Google AI Studio hosted Preview can communicate with the local service.
+
+Check:
+
+- Localhost access.
+- WebSocket connection.
+- Secure-context restrictions.
+- Mixed-content restrictions.
+- Origin policies.
+- Browser private-network restrictions.
+
+If the hosted Preview cannot access localhost:
+
+1. Report the actual failure.
+2. Preserve the native-service architecture.
+3. Provide instructions for running the frontend locally.
+4. Keep Recorded GNU Radio I/Q mode functional in the hosted Preview.
+5. Do not reintroduce WebUSB as a workaround.
+
+Never claim a genuine live connection without receiving actual physical RTL-SDR samples.
+
+---
+
+# PHASE 4 — FLEXIBLE LIVE SDR RECEIVER ARCHITECTURES
+
+THIS IS A CORE REQUIREMENT.
+
+Live mode must be a configurable Software Defined Radio learning laboratory, not a fixed FM receiver.
+
+Students must be able to choose different signal-processing architectures and investigate the behavior of actual received I/Q.
+
+Provide an architecture selector in Live mode.
+
+Implement the following schemes.
+
+## SCHEME 1 — CONVENTIONAL STAGED DIGITAL DOWNCONVERSION
+
+Signal path:
+
+RTL-SDR
+→ Complex I/Q
+→ NCO
+→ Complex Mixer
+→ Complex Low-Pass FIR
+→ Decimation
+→ Channelized I/Q
+
+Implement individual functional DSP blocks.
+
+Controls:
+
+- NCO frequency.
+- NCO phase.
+- Mixer configuration.
+- FIR cutoff.
+- Transition width.
+- Window type.
+- Tap count.
+- Decimation.
+- Output sample rate.
+
+Display the input and output of each block.
+
+Show the actual NCO-generated frequency translation and the resulting spectrum.
+
+Do not use a diagram that changes visually without changing the underlying processing.
+
+## SCHEME 2 — FREQUENCY-TRANSLATING FIR FILTER
+
+Signal path:
+
+RTL-SDR
+→ Frequency Translating FIR
+→ Channelized I/Q
+
+Combine:
+
+- Frequency translation.
+- Complex FIR filtering.
+- Decimation.
+
+Controls:
+
+- Frequency offset.
+- Filter cutoff.
+- Transition width.
+- Window.
+- Filter order or tap count.
+- Decimation factor.
+
+Show the equivalent internal processing stages.
+
+Allow students to understand how this architecture replaces the separate NCO, mixer, FIR and decimator chain.
+
+Use a genuine implementation of frequency-translating FIR processing.
+
+## SCHEME 3 — DIRECT-CENTERED CHANNEL FILTERING
+
+Signal path:
+
+RTL-SDR tuned to the desired station
+→ Complex Low-Pass Filter
+→ Decimation
+→ Channelized I/Q
+
+Use this architecture when the desired station is sufficiently centered by the physical tuner.
+
+Do not introduce unnecessary frequency translation.
+
+Allow optional fine digital tuning when the received station is not exactly centered.
+
+Display the actual frequency offset and channel spectrum.
+
+## SCHEME 4 — RATIONAL RESAMPLING
+
+Signal path:
+
+Complex I/Q
+→ Anti-alias/anti-imaging FIR
+→ Polyphase Rational Resampler
+→ Channelized I/Q
+
+Implement interpolation and decimation with:
+
+Fs_out = Fs_in × L / M
+
+where:
+
+L = interpolation factor
+
+M = decimation factor
+
+Allow students to adjust:
+
+- L.
+- M.
+- FIR filter design.
+- Filter taps.
+- Output sample rate.
+
+Ensure that the interpolation and decimation filters are mathematically appropriate.
+
+Prevent aliasing and interpolation images.
+
+Display input and output sample rates.
+
+## SCHEME 5 — WIDEBAND MONITORING AND CHANNEL EXTRACTION
+
+Allow students to inspect the full usable bandwidth captured by the physical RTL-SDR.
+
+Provide:
+
+- Wideband spectrum.
+- Live RF waterfall.
+- Frequency selection.
+- Channel selection.
+- Channel bandwidth.
+- Optional digital downconversion.
+- Channel filtering.
+- Decimation.
+
+The student can select an available FM station and then route its actual captured samples into the WBFM receiver.
+
+Do not imply that the entire wideband input has already been demodulated.
+
+The selected FM channel must first be extracted.
+
+Account for hardware bandwidth and processing limitations.
+
+## SCHEME 6 — CUSTOM RECEIVER CONFIGURATION
+
+Provide a Manual/Custom Architecture option.
+
+Students should be able to construct or configure a valid processing chain from the available DSP blocks.
+
+Available blocks should include:
+
+- NCO.
+- Complex mixer.
+- Complex FIR.
+- Low-pass filter.
+- Band-pass filter where appropriate.
+- Channel filter.
+- Integer decimator.
+- Rational resampler.
+- Frequency-translating FIR.
+- Optional bypass.
+
+Allow configurable parameters.
+
+Validate all connections and sample-rate relationships before running.
+
+Do not permit invalid configurations to create misleading output.
+
+## 4.1 Architecture Switching
+
+When students change architectures:
+
+- Stop or safely reconfigure the active processing stream.
+- Preserve the physical hardware connection when possible.
+- Apply the newly selected DSP architecture.
+- Recalculate sample rates.
+- Reset incompatible filter state.
+- Clear or label stale visualization data.
+- Restart processing.
+- Display the actual active architecture.
+
+A selector must change the real processing chain, not just the diagram.
+
+## 4.2 Architecture Comparison
+
+Provide a comparison panel.
+
+For each selected architecture, display actual values for:
+
+- Hardware sample rate.
+- Digital processing rate.
+- Output channel rate.
+- Frequency translation.
+- Filter configuration.
+- Decimation.
+- Interpolation.
+- Processing throughput.
+- CPU utilization where measurable.
+- Processing latency where measurable.
+- Buffer losses.
+- Signal spectrum before and after processing.
+
+Allow students to compare two valid architectures using the same physical reception conditions.
+
+Do not fabricate CPU, latency or performance measurements.
+
+## 4.3 Configuration Profiles
+
+Provide:
+
+- Save configuration.
+- Load configuration.
+- Reset to default.
+- Restore individual blocks.
+- Duplicate configuration.
+- Display active configuration.
+
+Saving an SDR profile must not overwrite the original recorded-file metadata.
+
+Presets are starting configurations, not forced experiments.
+
+---
+
+# PHASE 5 — ONE COMMON COMPLEX-I/Q INTERFACE
+
+The two input modes must normalize into one common signal-processing interface.
+
+Do not hardcode 240 kS/s as the only acceptable live processing rate.
+
+## LIVE INPUT
+
+Live mode begins with raw hardware I/Q at the actual configured hardware sample rate.
+
+It passes through the selected live front-end architecture.
+
+The front end outputs channelized complex I/Q at its actual calculated output rate.
+
+## RECORDED INPUT
+
+Recorded mode starts with:
+
+240 kS/s complex I/Q.
+
+The original GNU Radio Complex Low Pass Filter and decimation have already been applied.
+
+The recording therefore bypasses those original capture operations.
+
+The common interface must carry:
+
+- Complex I/Q samples.
+- Actual sample rate.
+- Center-frequency reference.
+- Digital frequency offset.
+- Channel bandwidth.
+- Sample format.
+- Source identifier.
+- Applied processing stages.
+- Configuration identifier.
+- Recording metadata where applicable.
+
+Both modes then use the same downstream WBFM implementation.
+
+The recorded profile normally enters at 240 kS/s.
+
+Live mode may enter at another valid sample rate depending on the chosen receiver architecture.
+
+All DSP calculations must use the actual input sample rate.
+
+If a selected live configuration does not provide enough bandwidth or sampling rate for the requested WBFM processing:
+
+- Display a warning.
+- Explain the mathematical limitation.
+- Suggest a valid configuration.
+- Prevent invalid stereo/RDS decoding.
+- Do not silently change the actual rate.
+
+Do not reconstruct missing pre-filter samples from the recorded CFile.
+
+---
+
+# PHASE 6 — RECORDED MODE: BINARY LOADING AND CAPTURE HISTORY
+
+The original recording must be loaded automatically.
+
+Path:
+
+public/recordings/fm_102_1_iq.cfile
+
+Metadata:
+
+public/recordings/fm_102_1_iq.meta.json
+
+Use a binary fetch, not a text fetch.
+
+Verify that the deployed static URL returns the actual binary file rather than an HTML fallback.
+
+Do not embed the entire CFile inside JavaScript or TypeScript source.
+
+Do not require students to upload it every time.
+
+## 6.1 Recording Information Panel
+
+Display:
+
+- Recording name.
+- File size.
+- File format.
+- Complex sample format.
+- I/Q ordering.
+- Endianness.
+- Complex sample count.
+- Original RF center frequency.
+- Original tuner gain.
+- Original hardware sample rate.
+- Actual file sample rate.
+- Original LPF configuration.
+- Original decimation.
+- Capture provenance.
+- Recording duration.
+- Verification status.
+
+Show 102.1 MHz, 35 dB, 2.4 MS/s and 240 kS/s using the verified capture metadata.
+
+Clearly distinguish original capture settings from current digital processing settings.
+
+## 6.2 Recorded Frequency Selection
+
+The recorded file is already a baseband/channelized representation around its original RF center.
+
+Its nominal digital frequency interval is:
+
+-120 kHz to +120 kHz.
+
+The corresponding nominal RF frequency reference is:
+
+102.1 MHz + baseband frequency offset.
+
+Allow digital frequency adjustment only within the actual captured spectrum and available channel content.
+
+Do not let students retune the physical hardware center frequency of an existing recording.
+
+Changing the digital offset must not modify the original capture metadata.
+
+## 6.3 Recorded Mode Must Not Repeat Capture Processing
+
+The recording already contains the output of:
+
+Complex Low Pass FIR
+→ Decimation by 10.
+
+Therefore:
+
+- Do not repeat the original filter.
+- Do not repeat the original decimation.
+- Do not pretend that pre-filter samples are available.
+- Do not display fabricated pre-filter waveforms.
+- Do not falsely show the original input as 2.4 MS/s data.
+
+Display an accurate capture-history section that identifies those operations as completed before the file was saved.
+
+Optional additional filtering or fine frequency adjustment is allowed, provided it is clearly distinguished from the original capture processing.
+
+---
+
+# PHASE 7 — SHARED WBFM RECEIVER
+
+Implement one common WBFM receiver architecture.
+
+Both normalized sources must enter the same downstream DSP processing functions.
+
+Do not duplicate or independently implement the WBFM receiver for Live and Recorded modes.
+
+The receiver must adapt to the actual input sample rate.
+
+## Stage 1 — Complex I/Q Input
+
+Accept the common complex I/Q stream.
+
+Show:
+
+- I versus time.
+- Q versus time.
+- Magnitude.
+- Phase.
+- Complex-plane visualization.
+- Frequency spectrum.
+- Current sample rate.
+- Digital center offset.
+
+Use the actual samples.
+
+For Live mode, identify the source as physical hardware I/Q.
+
+For Recorded mode, identify it as already-digitized, previously filtered I/Q.
+
+## Stage 2 — Digital Frequency Correction
+
+Provide actual NCO frequency correction where required.
+
+Use:
+
+Complex mixer:
+
+y[n] = x[n] × exp(-j2πf_offset n/Fs)
+
+Display:
+
+- Original I/Q spectrum.
+- NCO frequency.
+- Corrected I/Q spectrum.
+- Frequency offset.
+- Updated center frequency.
+
+Default offset for the supplied recording: 0 Hz, unless analysis reveals a justified correction.
+
+## Stage 3 — Channel Filtering and Decimation
+
+This stage must recognize the source's processing history.
+
+Live mode:
+- Perform channel filtering and decimation according to the selected architecture.
+
+Recorded mode:
+- Bypass the original capture filter and decimation.
+- Present their configuration as capture history.
+- Permit separate optional additional filtering.
+
+Display:
+- Actual filter magnitude response.
+- Passband.
+- Transition band.
+- Stopband.
+- Filter taps.
+- Decimation.
+- Input and output sample rates.
+- Actual input and output spectrum.
+
+Use mathematically appropriate anti-alias filtering.
+
+Recalculate the sample rate after every processing operation.
+
+## Stage 4 — WBFM Arc Discriminator
+
+Implement the actual phase-difference discriminator.
+
+For complex baseband samples:
+
+d[n] = arg(x[n] × conj(x[n-1]))
+
+Instantaneous frequency:
+
+f_inst[n] = Fs × d[n] / (2π)
+
+Display:
+
+- Complex input.
+- Phase difference.
+- Instantaneous frequency.
+- Discriminator output waveform.
+- Recovered FM multiplex spectrum.
+- Current sample rate.
+
+Use the actual input sample rate.
+
+Implement appropriate handling of:
+- Phase wrapping.
+- DC offset.
+- Initial sample.
+- Very low signal magnitude.
+- Invalid samples.
+
+Provide configurable scaling and optional DC removal.
+
+Do not substitute generated audio or artificial multiplex signals.
+
+## Stage 5 — FM Multiplex Analysis
+
+The WBFM discriminator output is the actual FM composite/baseband signal.
+
+Analyze its actual frequency content.
+
+When present, identify:
+
+- L+R mono audio.
+- 19 kHz stereo pilot.
+- 38 kHz DSB-SC L-R component.
+- 57 kHz RDS component.
+
+Display the actual multiplex spectrum.
+
+Do not assume that every FM broadcast contains stereo or RDS.
+
+Implement actual stereo-pilot detection.
+
+Show pilot frequency, level, detection confidence and lock status.
+
+If the pilot is absent or invalid, report mono reception.
+
+Do not artificially create stereo information.
+
+## Stage 6 — Stereo Decoding and Phase Locking
+
+When valid stereo pilot information is detected, implement coherent stereo decoding.
+
+Extract:
+
+L+R using the appropriate audio low-pass filter.
+
+Recover the 38 kHz subcarrier using a suitable pilot-based phase-locked loop or equivalent coherent recovery method.
+
+Demodulate the actual 38 kHz DSB-SC L-R information.
+
+Recover:
+
+L = ((L+R) + (L-R)) / 2
+
+R = ((L+R) - (L-R)) / 2
+
+Display:
+
+- 19 kHz pilot.
+- PLL frequency and phase status.
+- 38 kHz recovered subcarrier.
+- L+R.
+- L-R.
+- Left output.
+- Right output.
+- Mono/stereo status.
+
+A phase-locked loop must actually track the received pilot.
+
+Do not substitute a permanently generated, free-running 38 kHz oscillator and claim that the system is phase locked.
+
+If a valid stereo pilot is not detected, provide mono output.
+
+If sample rate or signal quality is insufficient, explain why stereo decoding is unavailable.
+
+## Stage 7 — Optional RDS
+
+Only implement RDS if the actual processing is supported.
+
+If implemented, use the actual 57 kHz component and real decoding operations.
+
+Do not display fabricated station names, programme information or RDS text.
+
+RDS may remain an optional future enhancement if a complete valid decoder cannot be implemented.
+
+## Stage 8 — Audio Filtering
+
+Display:
+
+- Actual demodulated input.
+- Filtered audio.
+- Audio spectrum.
+- Audio sample rate.
+
+Provide:
+
+- Audio low-pass cutoff.
+- Filter configuration.
+- Filter order.
+- Output gain.
+- Mono/stereo selection.
+
+Every parameter must affect the actual audio processing.
+
+## Stage 9 — De-emphasis
+
+Implement selectable:
+
+- 50 μs.
+- 75 μs.
+
+Expose the time constant visibly.
+
+Show the de-emphasis response and actual output waveform.
+
+Do not silently assume the correct broadcast standard.
+
+Students should be able to compare the effects of different time constants.
+
+## Stage 10 — Recovered Audio Output
+
+Generate audio from the actual receiver output.
+
+Provide:
+
+- Play.
+- Pause.
+- Stop.
+- Replay.
+- Volume.
+- Playback progress.
+- Audio duration.
+- Audio sample rate.
+- Mono/stereo indication.
+- WAV export.
+
+Recorded mode must play audio recovered from the actual bundled CFile.
+
+Live mode must play audio recovered from genuine physical RTL-SDR reception.
+
+Do not substitute:
+- Demonstration audio.
+- Original source audio.
+- Synthetic speech.
+- Artificial FM audio.
+- A prerecorded radio programme.
+
+Do not generate additional recording duration.
+
+Keep audio processing and playback synchronized.
+
+---
+
+# PHASE 8 — COMPLETE STAGE INSPECTION
+
+Preserve and improve the existing clickable receiver-block interface.
+
+Each actual processing block must be selectable.
+
+On selection, show:
+
+- Purpose.
+- Short technical explanation.
+- Essential formula.
+- Input waveform.
+- Output waveform.
+- Input spectrum.
+- Output spectrum.
+- Relevant filter response.
+- Current sample rate.
+- Current parameter values.
+- Useful measurements.
+- Processing status.
+
+Use actual signal samples at that stage.
+
+The waveform and spectrum must change when the underlying processing parameters change.
+
+Synchronize:
+
+- Receiver block selection.
+- Processing configuration.
+- Selected-stage panel.
+- Actual plots.
+- Sample-rate information.
+
+Do not fabricate intermediate signals simply to make every stage look populated.
+
+For recorded mode, show capture-history stages honestly, including where their pre-filter signal is unavailable.
+
+Keep explanations concise and suitable for an engineering learning application.
+
+---
+
+# PHASE 9 — RF SPECTRUM, WATERFALL AND AUDIO SPECTROGRAM
+
+All visualizations must be calculated from actual signals.
+
+## 9.1 Live RF Spectrum
+
+Calculate from genuine incoming hardware I/Q.
+
+Show:
+
+- Absolute RF frequency.
+- Baseband frequency offset.
+- Magnitude.
+- Frequency resolution.
+- FFT size.
+- Window.
+- Averaging.
+- Frequency span.
+- Center frequency.
+- Actual input sample rate.
+
+Allow adjustable FFT size and averaging.
+
+## 9.2 Recorded RF Spectrum
+
+Calculate from the actual CFile.
+
+Use:
+
+102.1 MHz + baseband frequency offset.
+
+Do not portray the recorded data as the original raw 2.4 MS/s RF capture.
+
+Clearly indicate that the recording contains channelized baseband samples.
+
+## 9.3 RF Waterfall
+
+Generate the waterfall from actual FFT frames.
+
+Live:
+- Continuously append actual received frames.
+
+Recorded:
+- Generate the waterfall from the actual bundled recording.
+
+Display:
+
+- Time axis.
+- Frequency axis.
+- Absolute frequency reference.
+- Relative baseband offset.
+- Signal level.
+- FFT size.
+- Window.
+- Overlap.
+- Averaging.
+- Frequency zoom.
+- Time zoom.
+- Color-scale range.
+
+Use a correct magnitude-to-dB calculation.
+
+Label dBFS only when the amplitude normalization supports that interpretation.
+
+Do not fabricate spectrum or waterfall values.
+
+## 9.4 Recovered Audio Spectrogram
+
+Generate from the actual recovered audio samples.
+
+Display:
+
+- Time.
+- Frequency.
+- Spectral magnitude or power.
+- FFT resolution.
+- Window.
+- Overlap.
+- Frequency zoom.
+- Time zoom.
+
+Recorded mode:
+- Use actual recovered audio.
+
+Live mode:
+- Update continuously from genuine recovered audio.
+
+Keep the RF waterfall and audio spectrogram separate.
+
+Synchronize audio playback position with the spectrogram when practical.
+
+---
+
+# PHASE 10 — FREELY ADJUSTABLE PARAMETERS
+
+The RTL-SDR topic is a learning application.
+
+Students must be able to change parameters and observe consequences without being forced through a fixed experimental sequence.
+
+Separate hardware configuration, digital receiver configuration and WBFM configuration.
+
+## 10.1 Live Hardware Parameters
+
+Provide:
+
+- Hardware center frequency.
+- Hardware sample rate.
+- Tuner gain.
+- AGC mode where supported.
+- PPM correction.
+- Device selection.
+- Supported hardware capabilities.
+
+## 10.2 Live DSP Parameters
+
+Provide:
+
+- Receiver architecture selection.
+- NCO frequency.
+- Frequency translation.
+- Mixer configuration.
+- Channel filter type.
+- Filter cutoff.
+- Transition width.
+- FIR tap count/order.
+- Window type.
+- Integer decimation.
+- Rational interpolation.
+- Rational decimation.
+- Output sample rate.
+- Channel bandwidth.
+- Optional filter bypass.
+
+## 10.3 WBFM Parameters
+
+Provide:
+
+- Discriminator scaling.
+- DC removal.
+- Stereo pilot detection parameters.
+- Stereo/mono selection.
+- PLL tracking settings where appropriate.
+- Audio low-pass cutoff.
+- De-emphasis.
+- Audio gain.
+
+## 10.4 Recorded Processing Parameters
+
+Provide:
+
+- Digital tuning offset.
+- Optional additional DDC.
+- Additional channel filtering.
+- Filter cutoff.
+- Transition width.
+- Filter selectivity.
+- Optional additional resampling.
+- Discriminator settings.
+- Stereo/mono decoding.
+- Audio filtering.
+- De-emphasis.
+- Gain.
+- Waterfall settings.
+- Spectrogram settings.
+
+Recorded capture metadata must remain read-only.
+
+Do not change the original 102.1 MHz capture center frequency or 35 dB recorded hardware gain when the student changes downstream processing.
+
+Every supported parameter must affect actual signal processing and relevant visualizations.
+
+---
+
+# PHASE 11 — ERROR HANDLING AND DATA INTEGRITY
+
+Provide meaningful states and messages for:
+
+- Local helper not running.
+- No RTL-SDR found.
+- Device busy.
+- Device open failure.
+- Unsupported sample rate.
+- Unsupported tuner gain.
+- Configuration rejected.
+- WebSocket failure.
+- Stream interruption.
+- Buffer overflow or dropped samples.
+- Invalid CFile.
+- Unsupported sample format.
+- Incorrect metadata.
+- File not found.
+- Invalid file size.
+- Inconsistent sample rate.
+- Insufficient capture bandwidth.
+- No valid FM station.
+- Missing stereo pilot.
+- PLL unlock.
+- Invalid audio output.
+- Failed WAV export.
+
+Never fill missing data with synthetic signals.
+
+Never show a false green hardware-connected indicator.
+
+Never label hardware as connected before real device communication and sample reception are confirmed.
+
+If Live mode is unavailable, Recorded mode must remain usable.
+
+If the recording is unavailable, show a genuine error rather than a synthetic replacement.
+
+---
+
+# PHASE 12 — UI AND EDUCATIONAL DESIGN
+
+Preserve the existing RTL-SDR interface and application styling.
+
+Do not redesign unrelated application modules.
+
+Organize the RTL-SDR topic into:
+
+1. Exactly two operating modes.
+2. Live hardware status or recorded-file information.
+3. Live architecture selector.
+4. Hardware configuration.
+5. Digital receiver configuration.
+6. RF spectrum.
+7. RF waterfall.
+8. Receiver signal-chain diagram.
+9. Clickable signal-stage inspection.
+10. FM multiplex analysis.
+11. Stereo decoding and PLL status.
+12. Audio spectrogram.
+13. Recovered audio player.
+
+In Live mode, expose the scheme selector and appropriate configuration controls.
+
+In Recorded mode, show the recording information and its original capture-processing history.
+
+Keep technical explanations short and clear.
+
+Make formulas accessible.
+
+Use the application's established styling.
+
+Support light and dark themes.
+
+Make the interface usable on a normal laptop screen.
+
+Avoid excessive panels and unnecessary decorative elements.
+
+---
+
+# PHASE 13 — TESTING AND VERIFICATION
+
+Do not report a successful test simply because the page renders.
+
+Test the actual data processing.
+
+## 13.1 Recorded-File Tests
+
+Verify:
+
+- Exact bundled binary.
+- File size.
+- SHA-256.
+- Sample format.
+- I/Q ordering.
+- Endianness.
+- Sample count.
+- Sample rate of 240 kS/s, using the confirmed File Sink configuration.
+- Recording duration.
+- Center frequency metadata.
+- Original gain metadata.
+- Original capture filter.
+- Original decimation.
+- File Sink placement.
+- Binary URL accessibility.
+- No HTML fallback response.
+- No duplicate filtering.
+- No duplicate decimation.
+
+Calculate real RF spectrum and waterfall.
+
+Perform actual WBFM discrimination.
+
+Inspect the actual FM multiplex.
+
+Detect the stereo pilot where present.
+
+Implement and test phase-locked stereo recovery if valid stereo is present.
+
+Generate actual audio.
+
+Test playback.
+
+Generate the audio spectrogram from recovered audio.
+
+Verify that audio duration is consistent with the available recording and processing.
+
+## 13.2 Live Hardware Tests
+
+When a genuine RTL-SDR is connected:
+
+- Detect the actual device.
+- Enumerate capabilities.
+- Open the physical hardware.
+- Configure center frequency.
+- Configure sample rate.
+- Configure gain.
+- Receive genuine I/Q.
+- Stream real binary buffers.
+- Verify buffer integrity.
+- Test multiple receiver architectures.
+- Test different frequency offsets.
+- Test different filter parameters.
+- Test decimation and resampling.
+- Generate actual spectrum.
+- Generate actual waterfall.
+- Perform WBFM demodulation.
+- Produce real recovered audio.
+- Test audio playback.
+- Test clean stop.
+- Verify hardware release.
+
+Do not claim tests succeeded if no physical device was available.
+
+## 13.3 Live Architecture Tests
+
+Test at least:
+
+- Conventional staged DDC.
+- Frequency-translating FIR.
+- Direct-centered filtering.
+- Rational resampling.
+- Wideband monitoring and channel extraction.
+
+Verify that each scheme changes the actual DSP processing.
+
+Verify the mathematical relationship between input and output sample rates.
+
+Verify that filter states are reset appropriately when changing architectures.
+
+Verify no double filtering or decimation occurs.
+
+Verify that invalid sample-rate configurations are rejected or clearly explained.
+
+## 13.4 Common Receiver Tests
+
+Verify that both modes use the same WBFM processing modules.
+
+Test:
+
+- Complex input validation.
+- Arc discriminator equation.
+- Sample-rate-dependent frequency scaling.
+- DC removal.
+- FM multiplex spectrum.
+- 19 kHz pilot detection.
+- PLL tracking.
+- 38 kHz coherent recovery.
+- L+R and L-R extraction.
+- Mono fallback.
+- Audio low-pass filtering.
+- 50 μs de-emphasis.
+- 75 μs de-emphasis.
+- Audio playback.
+- WAV export.
+- Audio spectrogram.
+
+## 13.5 Application Regression Tests
+
+Verify:
+
+- Exactly two modes.
+- No synthetic SDR mode.
+- No synthetic RF stations.
+- No synthetic waterfall.
+- No artificial recovered audio.
+- Both modes work independently.
+- Stage selections work.
+- Parameters actually change processing.
+- Spectrum updates correctly.
+- Waterfall updates correctly.
+- Audio spectrogram updates correctly.
+- Live errors are handled properly.
+- Recorded mode works without hardware.
+- Light and dark themes work.
+- Responsive layout works.
+- Unrelated modules remain unchanged.
+- No TypeScript errors.
+- No application build errors.
+- No console errors introduced by the modifications.
+
+---
+
+# PHASE 14 — PROJECT PRESERVATION AND IMPLEMENTATION RULES
+
+Do not:
+
+- Rebuild the entire Communication Systems Simulator.
+- Create a new AI Studio project.
+- Replace the existing RTL-SDR page unnecessarily.
+- Modify unrelated modules.
+- Use WebUSB or WinUSB.
+- Add synthetic fallback behavior.
+- Generate artificial I/Q signals.
+- Generate artificial audio.
+- Fabricate waterfall or spectrogram values.
+- Guess recording sample rate.
+- Apply the original filter twice.
+- Decimate the recorded file twice.
+- Pretend raw pre-filter samples are available.
+- Pretend the Live hardware is connected when it is not.
+- Claim tests succeeded without performing them.
+- Replace actual results with hardcoded values.
+
+Reuse existing components, DSP utilities, styling and architecture wherever possible.
+
+Implement the local Python receiver in rtl_sdr_local/.
+
+Keep the original recording in public/recordings/.
+
+Include useful installation and usage documentation.
+
+Run available build and type checks.
+
+Run the DSP tests.
+
+Inspect the actual application Preview.
+
+Update docs/STATE.md by APPENDING the changes and actual verification results.
+
+Do not delete or overwrite the project's previous history.
+
+If a requested feature cannot be implemented or tested, explain precisely why and leave it clearly identified as incomplete.
+
+Do not silently replace a technically difficult feature with a superficial visual imitation.
+
+---
+
+# PHASE 15 — REQUIRED COMPLETION REPORT
+
+When implementation is complete, provide a factual report containing:
+
+## A. Repository and Recording
+
+1. GitHub repository inspection status.
+2. CFile file path.
+3. Exact file size.
+4. Binary format.
+5. I/Q ordering and endianness.
+6. Complex sample count.
+7. Verified CFile sample rate.
+8. Calculated recording duration.
+9. Capture metadata verification.
+10. File Sink connection verification.
+
+## B. Recorded Mode
+
+1. Whether the actual CFile loads successfully.
+2. Whether original filtering and decimation are correctly bypassed.
+3. Whether actual RF spectrum and waterfall were generated.
+4. Whether actual WBFM demodulation succeeded.
+5. Whether stereo was detected, if present.
+6. Whether recovered audio was generated and played.
+7. Whether the audio spectrogram was verified.
+
+## C. Live Mode
+
+1. Whether the local Python service was created.
+2. Whether a physical RTL-SDR was available.
+3. Whether the device was successfully detected and opened.
+4. Whether actual I/Q samples were received.
+5. Whether adjustable hardware settings work.
+6. Which receiver architectures were implemented.
+7. Which architectures were actually tested with physical samples.
+8. Whether real live recovered audio was produced.
+
+## D. Hosting and Preview
+
+1. Whether localhost communication works from the hosted AI Studio Preview.
+2. Whether the frontend needs to run locally for hardware access.
+3. Whether Recorded mode works in the hosted Preview.
+
+## E. Software Verification
+
+1. Build status.
+2. Type-check status.
+3. DSP test results.
+4. Application regression results.
+5. Files created or modified.
+6. Documentation updated.
+
+## F. Limitations
+
+List every untested, unavailable, incomplete or unsupported feature.
+
+Distinguish clearly between:
+
+- Implemented.
+- Build-tested.
+- Tested with actual recorded data.
+- Tested with genuine physical hardware.
+- Not yet verified.
+
+Never confuse implementation with successful physical testing.
+
+---
+
+# FINAL EXPECTED APPLICATION
+
+The completed RTL-SDR topic must provide exactly two operating modes.
+
+## 1. LIVE RTL-SDR — FLEXIBLE HARDWARE RECEIVER
+
+A genuine physical RTL-SDR controlled through a local Python service.
+
+Students can:
+
+- Connect and configure physical hardware.
+- Change RF center frequency.
+- Change supported hardware sample rates.
+- Adjust tuner gain and supported AGC.
+- Apply PPM correction.
+- Select different receiver architectures.
+- Build custom DSP configurations.
+- Adjust DDC and NCO.
+- Modify FIR filter parameters.
+- Change decimation and rational resampling.
+- Monitor wider RF bandwidth.
+- Inspect actual I/Q.
+- Generate actual spectrum and RF waterfall.
+- Run the shared WBFM receiver.
+- Recover actual live audio.
+- Inspect recovered audio spectrograms.
+
+The default profile should match the original GNU Radio capture, but students must remain free to investigate other valid configurations.
+
+## 2. RECORDED GNU RADIO FM I/Q
+
+Use the bundled genuine CFile.
+
+Expected capture:
+
+- RF center: 102.1 MHz.
+- Original hardware rate: 2.4 MS/s.
+- Tuner gain: 35 dB.
+- File Sink input rate: 240 kS/s.
+- Complex Low Pass Filter already applied.
+- Decimation by 10 already applied.
+- File format: verified complex float32, if binary inspection confirms it.
+
+The application must generate:
+
+- Actual I/Q analysis.
+- Actual RF spectrum.
+- Actual waterfall.
+- Actual WBFM discriminator output.
+- Actual FM multiplex analysis.
+- Real stereo decoding when present.
+- Actual recovered audio.
+- Actual audio spectrogram.
+- Playable recovered audio.
+
+The original capture filtering and decimation must not be applied a second time.
+
+## SHARED RECEIVER ARCHITECTURE
+
+Both modes must use one common downstream WBFM DSP implementation.
+
+The live front end must be flexible and configurable.
+
+The recorded front end must remain faithful to the actual GNU Radio capture.
+
+The final recovered audio must always originate from real received or recorded I/Q samples.
+
+There must be no synthetic SDR functionality in this RTL-SDR topic.
+
+IMPLEMENT THE CHANGES IN THE EXISTING APPLICATION.
+
+DO NOT STOP AT A PROPOSAL OR A DESIGN DESCRIPTION.
+
+FIRST INSPECT THE EXISTING PROJECT, VERIFY THE RECORDING CONFIGURATION, AND THEN IMPLEMENT THE COMPLETE WORKFLOW WHILE PRESERVING THE REST OF THE COMMUNICATION SYSTEMS SIMULATOR.
