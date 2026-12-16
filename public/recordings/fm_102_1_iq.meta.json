@@ -1,0 +1,38 @@
+{
+  "recording": {
+    "filename": "fm_102_1_iq.cfile",
+    "format": "complex_float32",
+    "iqOrdering": "interleaved_IQ",
+    "endianness": "little",
+    "centerFrequencyHz": 102100000,
+    "hardwareSampleRateHz": 2400000,
+    "fileSampleRateHz": 240000,
+    "rfGainDb": 35,
+    "source": "Physical RTL-SDR",
+    "captureSoftware": "GNU Radio Companion"
+  },
+  "channelFilter": {
+    "type": "Complex Low Pass FIR",
+    "inputSampleRateHz": 2400000,
+    "cutoffFrequencyHz": 100000,
+    "transitionWidthHz": 30000,
+    "window": "Hamming",
+    "decimation": 10,
+    "gain": 1.0,
+    "outputSampleRateHz": 240000,
+    "alreadyApplied": true
+  },
+  "fileSink": {
+    "position": "AFTER_CHANNEL_FILTER",
+    "sampleRateHz": 240000,
+    "filterAlreadyApplied": true,
+    "decimationAlreadyApplied": true,
+    "appendMode": false,
+    "unbuffered": false
+  },
+  "captureStatistics": {
+    "fileSizeBytes": null,
+    "complexSampleCount": null,
+    "durationSeconds": null
+  }
+}
