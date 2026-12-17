@@ -88,8 +88,12 @@ export function useChainAudio(config: ChainAudioConfig) {
           const evalMsg = (freqBase: number) => {
             if (c.sourceKind === 'audio-file' && c.customAudioBuffer && c.customAudioBuffer.length > 0) {
               const srcFs = c.customSampleRate || fs;
-              const srcIdx = Math.floor((sampleIdx * (srcFs / fs)) % c.customAudioBuffer.length);
-              return c.customAudioBuffer[srcIdx] * amp;
+              const len = c.customAudioBuffer.length;
+              const pos = (sampleIdx * (srcFs / fs)) % len;
+              const i0 = Math.floor(pos);
+              const i1 = (i0 + 1) % len;
+              const frac = pos - i0;
+              return (c.customAudioBuffer[i0] * (1 - frac) + c.customAudioBuffer[i1] * frac) * amp;
             }
             if (c.sourceKind === 'triangle') {
               const ph = ((t * freqBase) % 1 + 1) % 1;

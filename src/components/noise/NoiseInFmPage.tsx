@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Dices, Pause, Play } from 'lucide-react';
 import {
   computeStageSpectrum,
   type AmSourceKind,
 } from '../../engine/amplitudeModulation';
-import { evaluateFmNoise, type AngleNoiseMode } from '../../engine/noiseAndLink';
+import {
+  evaluateFmPmNoiseLab,
+  type AngleModMode,
+  type FmPmNoiseLabConfig,
+  type PmDetectorKind,
+} from '../../engine/fmPmNoiseLab';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { PageTemplate, type ReadoutItem } from '../PageTemplate';
 import { BlockFlowExplorer, type BlockFlowNode } from '../am/BlockFlowExplorer';
@@ -14,25 +19,49 @@ import {
   IQPlot,
   OriginalVsRecoveredPlot,
   PhasorPlot,
-  SpectrumPlot,
-  TheoryCurvePlot,
   TimePlot,
 } from '../plots';
+import { FmPmComparisonPanels } from './fm/FmPmComparisonPanels';
+
+type PresetId =
+  | 'quiet'
+  | 'slide30-d2'
+  | 'normal'
+  | 'near-knee'
+  | 'below-threshold'
+  | 'am-fade'
+  | 'cycle-slip';
 
 export function NoiseInFmPage() {
   const resetCounter = useSimulatorStore((s) => s.resetCounter);
 
   const [sourceKind, setSourceKind] = useState<AmSourceKind>('sinusoid');
-  const [angleMode, setAngleMode] = useState<AngleNoiseMode>('fm');
+  const [angleMode, setAngleMode] = useState<AngleModMode>('fm');
   const [messageFreqHz, setMessageFreqHz] = useState(200);
   const [messageAmpV, setMessageAmpV] = useState(1.0);
-  const [peakDevHz, setPeakDevHz] = useState(1000);
+  const [audioBandwidthHz, setAudioBandwidthHz] = useState(1000);
+
+  // FM controls
+  const [fmPeakDevHz, setFmPeakDevHz] = useState(400); // D = 2 -> Slide 30 F_FM = 6!
+  // PM controls
+  const [pmSensitivityKp, setPmSensitivityKp] = useState(2.2);
+  const [pmDetectorType, setPmDetectorType] = useState<PmDetectorKind>('unwrapped');
+  const [pllBandwidthHz, setPllBandwidthHz] = useState(650);
+
+  // RF, Noise & Receiver
   const [carrierAmpV, setCarrierAmpV] = useState(Math.SQRT2);
   const [gammaDb, setGammaDb] = useState(24);
+  const [awgnEnabled, setAwgnEnabled] = useState(true);
+  const [noiseSeed, setNoiseSeed] = useState(701);
+  const [fadeDepthPct, setFadeDepthPct] = useState(0);
+  const [ifBwMultiplier, setIfBwMultiplier] = useState(1.0);
   const [limiterEnabled, setLimiterEnabled] = useState(true);
-  const [amInterferencePct, setAmInterferencePct] = useState(20);
+  const [limiterThresholdV, setLimiterThresholdV] = useState(0.25);
+  const [lpfCutoffMultiplier, setLpfCutoffMultiplier] = useState(1.1);
+
   const [sweepingGamma, setSweepingGamma] = useState(false);
   const [sweepingAc, setSweepingAc] = useState(false);
+
   const [customAudioBuffer, setCustomAudioBuffer] = useState<Float32Array | null>(null);
   const [customSampleRate, setCustomSampleRate] = useState<number>(44100);
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
@@ -44,11 +73,20 @@ export function NoiseInFmPage() {
     setAngleMode('fm');
     setMessageFreqHz(200);
     setMessageAmpV(1.0);
-    setPeakDevHz(1000);
+    setAudioBandwidthHz(1000);
+    setFmPeakDevHz(400);
+    setPmSensitivityKp(2.2);
+    setPmDetectorType('unwrapped');
+    setPllBandwidthHz(650);
     setCarrierAmpV(Math.SQRT2);
     setGammaDb(24);
+    setAwgnEnabled(true);
+    setNoiseSeed(701);
+    setFadeDepthPct(0);
+    setIfBwMultiplier(1.0);
     setLimiterEnabled(true);
-    setAmInterferencePct(20);
+    setLimiterThresholdV(0.25);
+    setLpfCutoffMultiplier(1.1);
   };
 
   useEffect(() => {
@@ -58,8 +96,8 @@ export function NoiseInFmPage() {
   useEffect(() => {
     if (!sweepingGamma) return;
     const id = window.setInterval(() => {
-      setGammaDb((prev) => (prev <= 2 ? 32 : prev - 2));
-    }, 340);
+      setGammaDb((prev) => (prev <= 1 ? 34 : prev - 2));
+    }, 360);
     return () => window.clearInterval(id);
   }, [sweepingGamma]);
 
@@ -67,60 +105,122 @@ export function NoiseInFmPage() {
     if (!sweepingAc) return;
     const id = window.setInterval(() => {
       setCarrierAmpV((prev) => (prev >= 2.35 ? 0.6 : Number((prev + 0.15).toFixed(2))));
-    }, 340);
+    }, 360);
     return () => window.clearInterval(id);
   }, [sweepingAc]);
 
-  const data = useMemo(
-    () =>
-      evaluateFmNoise({
-        sourceKind,
-        messageFreqHz,
-        peakDevHz,
-        gammaDb,
-        angleMode,
-        carrierAmpV,
-        limiterEnabled,
-        amInterferencePct,
-      }),
+  const config: FmPmNoiseLabConfig = useMemo(
+    () => ({
+      sourceKind,
+      angleMode,
+      messageFreqHz,
+      messageAmpV,
+      fmPeakDevHz,
+      pmSensitivityKp,
+      pmDetectorType,
+      pllBandwidthHz,
+      carrierAmpV,
+      gammaDb,
+      awgnEnabled,
+      noiseSeed,
+      fadeDepthPct,
+      ifBwMultiplier,
+      limiterEnabled,
+      limiterThresholdV,
+      lpfCutoffMultiplier,
+      customAudioSamples: customAudioBuffer,
+      customAudioSampleRateHz: customSampleRate,
+      audioBandwidthHz,
+    }),
     [
       sourceKind,
-      messageFreqHz,
-      peakDevHz,
-      gammaDb,
       angleMode,
+      messageFreqHz,
+      messageAmpV,
+      fmPeakDevHz,
+      pmSensitivityKp,
+      pmDetectorType,
+      pllBandwidthHz,
       carrierAmpV,
+      gammaDb,
+      awgnEnabled,
+      noiseSeed,
+      fadeDepthPct,
+      ifBwMultiplier,
       limiterEnabled,
-      amInterferencePct,
+      limiterThresholdV,
+      lpfCutoffMultiplier,
+      customAudioBuffer,
+      customSampleRate,
+      audioBandwidthHz,
     ],
   );
 
-  // Inject genuine FM threshold clicks & un-limited AM leakage into audio playback!
-  const clickRatePerSec = data.isBelowThreshold
-    ? Math.min(
-        180,
-        Math.max(
-          12,
-          data.clickCount * 3 + Math.round((data.measuredThresholdKneeGammaDb - gammaDb + 2) * 8),
-        ),
+  const data = useMemo(() => evaluateFmPmNoiseLab(config), [config]);
+
+  const applyPreset = (id: PresetId) => {
+    setSweepingGamma(false);
+    setSweepingAc(false);
+    setAwgnEnabled(true);
+    if (id === 'quiet') {
+      setGammaDb(32);
+      setFadeDepthPct(0);
+      setLimiterEnabled(true);
+      setFmPeakDevHz(800);
+      setPmSensitivityKp(2.8);
+    } else if (id === 'slide30-d2') {
+      setAngleMode('fm');
+      setSourceKind('sinusoid');
+      setMessageFreqHz(200);
+      setFmPeakDevHz(400);
+      setGammaDb(26);
+      setFadeDepthPct(0);
+      setLimiterEnabled(true);
+    } else if (id === 'normal') {
+      setGammaDb(22);
+      setFadeDepthPct(15);
+      setLimiterEnabled(true);
+    } else if (id === 'near-knee') {
+      setGammaDb(Math.round(data.measuredThresholdKneeGammaDb));
+      setFadeDepthPct(0);
+      setLimiterEnabled(true);
+    } else if (id === 'below-threshold') {
+      setGammaDb(Math.max(2, Math.round(data.measuredThresholdKneeGammaDb) - 7));
+      setFadeDepthPct(0);
+      setLimiterEnabled(true);
+    } else if (id === 'am-fade') {
+      setGammaDb(24);
+      setFadeDepthPct(55);
+      setLimiterEnabled(true);
+    } else if (id === 'cycle-slip') {
+      setFmPeakDevHz(800);
+      setGammaDb(2);
+      setFadeDepthPct(20);
+      setLimiterEnabled(true);
+    }
+  };
+
+  // Real audio chain injection using measured clickCount & un-limited AM leakage
+  const clickRatePerSec =
+    data.clickCount > 0 ? Math.min(220, data.clickCount * 28) : 0;
+  const amLeakNoise = !limiterEnabled ? (fadeDepthPct / 100) * 0.48 : 0;
+  const audioNoiseRmsV = awgnEnabled
+    ? Number(
+        Math.min(
+          1.5,
+          messageAmpV / Math.pow(10, Math.max(-6, data.measuredOutputSnrDb) / 20) + amLeakNoise,
+        ).toFixed(4),
       )
-    : 0;
-  const amLeakNoise = !limiterEnabled ? (amInterferencePct / 100) * 0.45 : 0;
-  const audioNoiseRmsV = Number(
-    Math.min(
-      1.5,
-      messageAmpV / Math.pow(10, Math.max(-4, data.measuredOutputSnrDb) / 20) + amLeakNoise,
-    ).toFixed(4),
-  );
+    : amLeakNoise;
 
   const { playingTarget, togglePlay, stop } = useChainAudio({
     sourceKind,
     messageFreqHz,
     messageAmpV,
-    attenuationDb: 0,
+    attenuationDb: !limiterEnabled ? fadeDepthPct * 0.08 : 0,
     noiseRmsV: audioNoiseRmsV,
     fmClickRatePerSec: clickRatePerSec,
-    clippingSeverity: !limiterEnabled && amInterferencePct > 15 ? 0.65 : 0,
+    clippingSeverity: !limiterEnabled && fadeDepthPct >= 20 ? 0.65 : 0,
     customAudioBuffer,
     customSampleRate,
   });
@@ -137,98 +237,103 @@ export function NoiseInFmPage() {
     return out;
   }, [data.zeroCrossings.timeMs]);
 
-  // Lazy per-block spectra for the complete 7-stage FM/PM noise chain
   const blockSpectra = useMemo(() => {
     const fs = data.chain.sampleRateHz;
     return {
-      tx: computeStageSpectrum(data.chain.txAngleWave, fs),
-      rx: computeStageSpectrum(data.chain.noisyChannelRx, fs),
+      tx: computeStageSpectrum(data.chain.txSignal, fs),
+      rx: computeStageSpectrum(data.chain.channelRx, fs),
       ifBpf: computeStageSpectrum(data.chain.ifBpfOut, fs),
-      clipped: computeStageSpectrum(
-        limiterEnabled ? data.chain.hardClipped : data.chain.ifBpfOut,
-        fs,
-      ),
-      limBpf: computeStageSpectrum(
-        limiterEnabled ? data.chain.limiterZonalBpfOut : data.chain.ifBpfOut,
-        fs,
-      ),
+      limiter: computeStageSpectrum(data.chain.limiterOut, fs),
+      zonal: computeStageSpectrum(data.chain.postLimiterOut, fs),
       discPre: computeStageSpectrum(data.chain.discPreLpfOut, fs),
       out: computeStageSpectrum(data.chain.postLpfRecovered, fs),
-      msg: computeStageSpectrum(data.chain.message, fs),
+      msg: computeStageSpectrum(data.originalSamples, fs),
     };
-  }, [data, limiterEnabled]);
+  }, [data]);
 
   const fc = data.chain.carrierFreqHz;
-  const rfSliceCount = Math.min(data.timeAxisSec.length, 260);
-  const fullSliceCount = Math.min(data.timeAxisSec.length, 640);
-  const ifSpecMinHz = Math.max(0, fc - Math.max(2400, data.carsonBwHz * 0.85));
-  const ifSpecMaxHz = Math.min(data.chain.sampleRateHz * 0.48, fc + Math.max(2400, data.carsonBwHz * 0.85));
+  const rfSliceCount = Math.min(data.timeAxisSec.length, 320);
+  const fullSliceCount = Math.min(data.timeAxisSec.length, 900);
+  const ifSpecMinHz = Math.max(0, fc - Math.max(2400, data.ifBwHz * 0.9));
+  const ifSpecMaxHz = Math.min(data.chain.sampleRateHz * 0.48, fc + Math.max(2400, data.ifBwHz * 0.9));
 
-  const noisePhasorAmp = Math.min(
-    1.65,
-    data.carrierAmpV / Math.pow(10, Math.max(-4, data.ifCnrDb) / 20),
-  );
+  const noisePhasorAmp = awgnEnabled
+    ? Math.min(carrierAmpV * 1.35, carrierAmpV / Math.pow(10, Math.max(-4, data.preDetectionCnrDb) / 20))
+    : 0;
+
+  const isFm = angleMode === 'fm';
 
   const blocks: BlockFlowNode[] = useMemo(() => {
-    const limFrontWave = limiterEnabled ? data.chain.hardClipped : data.chain.ifBpfOut;
-    const bpfFrontWave = limiterEnabled ? data.chain.limiterZonalBpfOut : data.chain.ifBpfOut;
-
     return [
       {
         id: 'fm-noise-tx',
         section: 'modulator',
-        diagramTitle: 'Block 1 · TX Wave',
-        diagramSymbol: `${angleMode.toUpperCase()} Ac=${carrierAmpV.toFixed(1)}V`,
+        diagramTitle: '1 · TX Wave',
+        diagramSymbol: `${angleMode.toUpperCase()} ±${carrierAmpV.toFixed(1)}V`,
         outputWireLabel: 's(t)',
-        blockTitle: `Constant-Envelope ${angleMode.toUpperCase()} Transmitted Wave s(t)`,
-        ioSummary:
-          angleMode === 'fm'
-            ? `Message m(t) → Phase integral 2πΔf∫m dt → Constant envelope Ac = ${carrierAmpV.toFixed(2)} V`
-            : `Message m(t) → Direct phase βp·m(t) (βp=${data.beta.toFixed(2)}) → Constant envelope Ac = ${carrierAmpV.toFixed(2)} V`,
+        blockTitle: `Constant-Envelope ${angleMode.toUpperCase()} Transmitted Signal s(t)`,
+        ioSummary: isFm
+          ? `m(t) → Phase integral 2πΔf∫m dt → Δf=${Math.round(data.effectivePeakDevHz)} Hz, D=${data.devRatioD.toFixed(2)}, β_FM=${data.fmBeta.toFixed(2)}`
+          : `m(t) → Instantaneous phase kp·m(t) (βp=${data.pmBetaRad.toFixed(2)} rad, Δf_PM=${Math.round(data.effectivePeakDevHz)} Hz from dm/dt)`,
         explanation:
-          'Message information rides strictly inside instantaneous phase & zero-crossing timing—envelope amplitude stays locked flat at ±Ac.',
-        liveEffectNote: `Carrier amplitude Ac = ${carrierAmpV.toFixed(2)} V enters output PSD as 1/Ac²: doubling Ac cuts output noise power by 4× (+6 dB SNR)!`,
-        formulaTex:
-          angleMode === 'fm'
-            ? 's_{\\text{FM}}(t)=A_c\\cos\\!\\left(2\\pi f_c t + 2\\pi k_f\\!\\int_0^t m(\\tau)\\,d\\tau\\right)'
-            : 's_{\\text{PM}}(t)=A_c\\cos\\!\\big(2\\pi f_c t + k_p m(t)\\big)',
+          'Message variations shift zero-crossing timing and instantaneous phase while leaving carrier envelope strictly flat at ±Ac.',
+        liveEffectNote: isFm
+          ? `Instantaneous freq swings fc ± ${Math.round(data.effectivePeakDevHz)} Hz; Carson BW BT = ${Math.round(data.carsonBwHz)} Hz.`
+          : `PM phase dev βp = ${data.pmBetaRad.toFixed(2)} rad stays invariant w.r.t. fm, while Δf_PM scales directly with fm!`,
+        formulaTex: isFm
+          ? 's_{\\text{FM}}(t)=A_c\\cos\\!\\left(2\\pi f_c t + 2\\pi k_f\\!\\int_0^t m(\\tau)\\,d\\tau\\right)'
+          : 's_{\\text{PM}}(t)=A_c\\cos\\!\\big(2\\pi f_c t + k_p m(t)\\big),\\; f_i(t)=f_c+\\frac{k_p}{2\\pi}\\frac{dm}{dt}',
         timeAxisSec: data.timeAxisSec,
-        timeTraces: [{ label: 'TX Angle s(t)', role: 'modulated', samples: data.chain.txAngleWave }],
+        timeTraces: [
+          { label: 'TX Signal s(t)', role: 'modulated', samples: data.chain.txSignal },
+          { label: 'Const Env ±Ac', role: 'theory', samples: data.chain.txEnvelope, dashed: true },
+        ],
         rfSliceCount,
         basebandSliceCount: rfSliceCount,
         defaultZoom: 'rf',
-        timePlotTitle: 'Constant-Amp TX s(t)',
+        timePlotTitle: 'Constant-Envelope TX',
         specPlotTitle: 'TX Bessel Sidebands',
         freqHz: blockSpectra.tx.freqHz,
         specTraces: [{ label: '|S(f)|', role: 'modulated', magValues: blockSpectra.tx.magV }],
         specMinFreqHz: ifSpecMinHz,
         specMaxFreqHz: ifSpecMaxHz,
         bandwidthBracketHz: [fc - data.carsonBwHz / 2, fc + data.carsonBwHz / 2],
+        extraVisual: (
+          <TimePlot
+            title={isFm ? 'TX Inst Freq Dev (Hz)' : 'PM Phase & Derivative'}
+            timeAxisSec={data.timeAxisSec.slice(0, fullSliceCount)}
+            traces={[
+              {
+                label: 'Inst Freq Dev (Hz)',
+                role: 'modulated',
+                samples: data.chain.txInstFreqDevHz.slice(0, fullSliceCount),
+              },
+            ]}
+            height={190}
+          />
+        ),
       },
       {
         id: 'fm-noise-ch',
         section: 'channel',
-        diagramTitle: 'Block 2 · Ch + AM',
-        diagramSymbol: `AM ${amInterferencePct}% + n`,
+        diagramTitle: '2 · Channel',
+        diagramSymbol: awgnEnabled ? `Fade ${fadeDepthPct}%` : 'AWGN OFF',
         outputWireLabel: 'r(t)',
-        blockTitle: 'Noisy Channel & Envelope Fading r(t) = s(t)[1+m_AM(t)] + n(t)',
-        ioSummary: `Wideband AWGN (γ=${gammaDb} dB) + ${amInterferencePct}% AM amplitude interference`,
+        blockTitle: `Noisy Channel & Slow Amplitude Fading r(t) = g(t)·s(t) + n(t)`,
+        ioSummary: `AWGN (γ=${gammaDb} dB, Seed #${noiseSeed}) + ${fadeDepthPct}% slow multiplicative fade → Wideband r(t)`,
         explanation:
-          'Multipath fading and additive channel noise distort the envelope amplitude and nudge zero-crossing times before the IF filter.',
-        liveEffectNote:
-          amInterferencePct > 5
-            ? `Envelope carries ${amInterferencePct}% unwanted AM ripple on top of noisy RF peaks.`
-            : 'White noise blurs the envelope; raise AM ripple % to test why FM receivers require a Hard Limiter.',
-        formulaTex: 'r(t)=A_c[1+m_{\\text{AM}}(t)]\\cos\\big(2\\pi f_c t + \\phi(t)\\big)+n_w(t)',
+          'Additive Gaussian noise disturbs both envelope and zero-crossings, while channel fading pulls signal amplitude down (lowering instantaneous CNR during fade troughs).',
+        liveEffectNote: `Channel attenuation drop + additive noise yields wideband N₀ = ${data.noisePsdN0WPerHz.toExponential(2)} W/Hz.`,
+        formulaTex: 'r(t)=g_{\\text{fade}}(t)\\,s(t)+n_w(t)',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
-          { label: 'Channel Rx r(t)', role: 'noise', samples: data.chain.noisyChannelRx },
-          { label: 'Clean TX s(t)', role: 'theory', samples: data.chain.txAngleWave, dashed: true },
+          { label: 'Channel Rx r(t)', role: 'noise', samples: data.chain.channelRx },
+          { label: 'Rx Envelope |r|', role: 'carrier', samples: data.chain.channelRxEnvelope, dashed: true },
         ],
         rfSliceCount,
         basebandSliceCount: fullSliceCount,
         defaultZoom: 'rf',
-        timePlotTitle: 'Noisy Channel r(t)',
+        timePlotTitle: 'Noisy Rx & Envelope',
         specPlotTitle: 'Wideband Rx |R(f)|',
         freqHz: blockSpectra.rx.freqHz,
         specTraces: [
@@ -236,38 +341,33 @@ export function NoiseInFmPage() {
           { label: 'Clean |S(f)|', role: 'theory', magValues: blockSpectra.tx.magV, dashed: true },
         ],
         specMinFreqHz: 0,
-        specMaxFreqHz: Math.min(data.chain.sampleRateHz * 0.45, fc * 2.2),
+        specMaxFreqHz: Math.min(data.chain.sampleRateHz * 0.45, fc * 3.4),
       },
       {
         id: 'fm-noise-if',
         section: 'channel',
-        diagramTitle: 'Block 3 · IF BPF',
-        diagramSymbol: `CNR ${data.ifCnrDb.toFixed(1)} dB`,
+        diagramTitle: '3 · Carson IF',
+        diagramSymbol: `CNR ${data.preDetectionCnrDb.toFixed(1)}dB`,
         outputWireLabel: 'v_IF(t)',
-        blockTitle: `Carson IF Bandpass Filter Output (BT = ${Math.round(data.carsonBwHz)} Hz)`,
-        ioSummary: `Passes fc ± BT/2 → Out-of-band noise rejected; IF CNR = ${data.ifCnrDb.toFixed(
-          1,
-        )} dB`,
+        blockTitle: `Carson IF Bandpass Filter (${ifBwMultiplier.toFixed(1)}× Carson BT = ${Math.round(data.ifBwHz)} Hz)`,
+        ioSummary: `Rejects ${data.rejectedNoisePowerW.toExponential(2)} W out-of-band noise → Admits ${data.ifNoisePowerMeasuredW.toExponential(2)} W inside IF passband`,
         explanation:
-          'Limits channel noise to Carson bandwidth BT. Zero-crossing instants now jitter by ±n_q / (2π f_c A_c), and extra crossings appear when noise drops CNR near threshold.',
-        liveEffectNote: `Measured RF zero-crossing RMS jitter = ${data.zeroCrossings.jitterRmsUs.toFixed(
-          2,
-        )} μs (${data.zeroCrossings.spuriousCount} spurious crossings in window).`,
-        statusLabel:
-          data.isBelowThreshold
-            ? `Low IF CNR (${data.ifCnrDb.toFixed(1)} dB)`
-            : `IF CNR ${data.ifCnrDb.toFixed(1)} dB`,
+          'IF BPF caps wideband noise to BT = 2(Δf + W)·mult. Too narrow (<0.9×) slices FM sidebands; too wide (>1.5×) pulls extra noise into the limiter & triggers threshold earlier.',
+        liveEffectNote: `Zero-crossing jitter = ${data.zeroCrossings.jitterRmsUs.toFixed(2)} μs RMS (${data.zeroCrossings.spuriousCount} spurious crossings).`,
+        statusLabel: data.isBelowThreshold
+          ? `Low IF CNR (${data.preDetectionCnrDb.toFixed(1)} dB)`
+          : `IF CNR ${data.preDetectionCnrDb.toFixed(1)} dB`,
         statusTone: data.isBelowThreshold ? 'warning' : 'nominal',
-        formulaTex: '\\text{CNR}_{\\text{IF}} = \\frac{A_c^2 / 2}{N_0 B_T},\\quad B_T = 2(\\Delta f + W)',
+        formulaTex: 'B_T\\approx 2(\\Delta f+W)=2(D+1)W,\\quad \\text{CNR}_{\\text{IF}}=\\frac{A_c^2/2}{N_0 B_T}',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
           { label: 'IF BPF Out', role: 'carrier', samples: data.chain.ifBpfOut },
-          { label: 'Clean TX', role: 'theory', samples: data.chain.txAngleWave, dashed: true },
+          { label: 'Clean TX', role: 'theory', samples: data.chain.txSignal, dashed: true },
         ],
         rfSliceCount,
         basebandSliceCount: fullSliceCount,
         defaultZoom: 'rf',
-        timePlotTitle: 'IF Filter Output',
+        timePlotTitle: 'Carson IF Out v_IF(t)',
         specPlotTitle: 'Carson Band |V_IF(f)|',
         freqHz: blockSpectra.ifBpf.freqHz,
         specTraces: [
@@ -276,315 +376,319 @@ export function NoiseInFmPage() {
         ],
         specMinFreqHz: ifSpecMinHz,
         specMaxFreqHz: ifSpecMaxHz,
+        bandwidthBracketHz: [fc - data.ifBwHz / 2, fc + data.ifBwHz / 2],
         extraVisual: (
           <TimePlot
-            title={`Zero-Crossing Jitter (${data.zeroCrossings.jitterRmsUs.toFixed(1)} μs RMS)`}
+            title={`Zero-Crossing Jitter (${data.zeroCrossings.jitterRmsUs.toFixed(1)} μs)`}
             timeAxisSec={zeroCrossTimeSec}
             traces={[
-              { label: 'Clean Zero-Crossings', role: 'theory', samples: data.zeroCrossings.cleanWave, dashed: true },
-              { label: 'Noisy IF Wave', role: 'carrier', samples: data.zeroCrossings.noisyWave },
+              { label: 'Clean TX', role: 'theory', samples: data.zeroCrossings.cleanWave, dashed: true },
+              { label: 'Noisy IF', role: 'carrier', samples: data.zeroCrossings.noisyWave },
             ]}
-            height={195}
+            height={190}
           />
         ),
       },
       {
         id: 'fm-noise-lim',
         section: 'demodulator',
-        diagramTitle: 'Block 4 · Limiter',
-        diagramSymbol: limiterEnabled ? 'Hard ±Ac' : 'BYPASSED',
+        diagramTitle: '4 · Limiter',
+        diagramSymbol: limiterEnabled ? `tanh ±${carrierAmpV.toFixed(1)}V` : 'BYPASSED',
         outputWireLabel: 'v_lim(t)',
         blockTitle: limiterEnabled
-          ? 'Hard Limiter ±Ac (Strips AM Noise, Keeps Zero Crossings)'
-          : 'Hard Limiter Bypassed (AM Noise Leaks Into Discriminator!)',
+          ? `4× Oversampled Soft/Hard Limiter (V_th=${limiterThresholdV.toFixed(2)} V)`
+          : 'Hard Limiter Bypassed (Amplitude Variations Leak Downstream!)',
         ioSummary: limiterEnabled
-          ? `Hard-clips IF wave flat to ±${carrierAmpV.toFixed(2)} V → Preserves FM zero crossings, creates 3fc (${fc * 3} Hz)`
-          : 'Limiter OFF: amplitude fluctuations & AM interference pass straight to detector',
+          ? `Clips envelope flat ±Ac → strips AM fading & envelope noise, spawns odd harmonics 3fc (15 kHz) & 5fc (25 kHz)`
+          : 'Limiter OFF: channel fading and amplitude noise stay inside v_lim(t)',
         explanation:
-          'A hard limiter slices amplitude to constant square peaks so amplitude noise and AM fading vanish, while keeping every zero-crossing instant untouched.',
+          'A hard limiter scrubs amplitude fluctuations cleanly while keeping zero-crossings intact—provided the carrier remains stronger than noise. It cannot erase phase jitter or recover deep fades below noise.',
         liveEffectNote: limiterEnabled
-          ? `Notice the odd 3fc harmonic peak at ${(fc * 3).toLocaleString()} Hz in the spectrum while all AM ripple disappears.`
-          : 'AM interference is unstripped and will corrupt the discriminator envelope directly!',
-        statusLabel: limiterEnabled ? 'AM stripped (3fc)' : 'Limiter BYPASSED!',
+          ? `3fc harmonic (15 kHz) is clearly visible in spectrum! Zonal BPF in Stage 5 strips 3fc & 5fc cleanly.`
+          : `Bypassed: turn Limiter ON with Fade Depth > 30% to watch envelope fading disappear.`,
+        statusLabel: limiterEnabled ? 'Active (3fc spawned)' : 'BYPASSED',
         statusTone: limiterEnabled ? 'nominal' : 'error',
         formulaTex: limiterEnabled
-          ? 'v_{\\text{lim}}(t) = A_c\\,\\text{sgn}\\big(v_{\\text{IF}}(t)\\big) \\implies \\text{zero crossings intact}'
-          : 'v_{\\text{lim}}(t) = v_{\\text{IF}}(t)\\quad (\\text{AM interference unclipped})',
+          ? 'v_{\\text{lim}}(t)=A_c\\tanh\\!\\left(\\frac{v_{\\text{IF}}(t)}{V_{\\text{th}}}\\right)'
+          : 'v_{\\text{lim}}(t)=v_{\\text{IF}}(t)',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
           {
-            label: limiterEnabled ? 'Hard-Clipped ±Ac' : 'Unclipped IF',
+            label: limiterEnabled ? 'Limited v_lim(t)' : 'Unclipped IF',
             role: 'carrier',
-            samples: limFrontWave,
+            samples: data.chain.limiterOut,
           },
           { label: 'IF Input', role: 'noise', samples: data.chain.ifBpfOut, dashed: true },
         ],
         rfSliceCount,
         basebandSliceCount: rfSliceCount,
         defaultZoom: 'rf',
-        timePlotTitle: limiterEnabled ? 'Hard Clipper ±Ac' : 'Bypassed IF Wave',
-        specPlotTitle: 'Clipper (fc & 3fc)',
-        freqHz: blockSpectra.clipped.freqHz,
+        timePlotTitle: limiterEnabled ? 'Hard Clipped ±Ac' : 'Bypassed IF Signal',
+        specPlotTitle: 'Clipper (fc, 3fc, 5fc)',
+        freqHz: blockSpectra.limiter.freqHz,
         specTraces: [
-          {
-            label: limiterEnabled ? '|Clipped| (fc + 3fc)' : 'Bypassed |V_IF|',
-            role: 'carrier',
-            magValues: blockSpectra.clipped.magV,
-          },
+          { label: '|V_lim(f)|', role: 'carrier', magValues: blockSpectra.limiter.magV },
+          { label: '|V_IF(f)|', role: 'theory', magValues: blockSpectra.ifBpf.magV, dashed: true },
         ],
         specMinFreqHz: 0,
-        specMaxFreqHz: Math.min(data.chain.sampleRateHz * 0.48, fc * 3.25),
+        specMaxFreqHz: Math.min(data.chain.sampleRateHz * 0.48, fc * 5.4),
       },
       {
         id: 'fm-noise-zonal',
         section: 'demodulator',
-        diagramTitle: 'Block 5 · Zonal BPF',
-        diagramSymbol: 'Const-Amp + IQ',
+        diagramTitle: '5 · Zonal BPF',
+        diagramSymbol: `σφ=${data.phasorData.phaseJitterDegRms.toFixed(1)}°`,
         outputWireLabel: 's_lim(t)',
-        blockTitle: 'Limiter Zonal BPF & Sampled Complex I/Q Phasor Cloud',
-        ioSummary: `Removes 3fc harmonics → Constant-amplitude FM wave feeding discriminator`,
+        blockTitle: 'Post-Limiter Zonal Fundamental BPF & I/Q Phasor Cloud',
+        ioSummary: `Passes carrier ± IF band → Suppresses 3fc & 5fc harmonics → Constant-amplitude FM/PM feeding detector`,
         explanation:
-          'Rejects 3fc, 5fc clipping harmonics. Plotting the baseband I/Q trajectory shows phase noise jitter σφ around the unit circle—and origin loop-arounds when γ falls below threshold!',
-        liveEffectNote: `Measured phase jitter = ${data.phasorData.phaseJitterDegRms.toFixed(
-          1,
-        )}° RMS (${data.isBelowThreshold ? 'phasor approaches origin → clicks!' : 'clean phase arc'}).`,
-        formulaTex: 's_{\\text{lim}}(t) = A_c\\cos\\!\\big(\\omega_c t + \\phi(t) + \\theta_n(t)\\big),\\quad \\theta_n \\approx \\frac{n_q}{A_c}',
+          'Strips out limiter-generated odd harmonics (3fc, 5fc) so the discriminator sees a clean single-carrier constant-envelope wave carrying only residual phase noise θ_n(t).',
+        liveEffectNote: `Phase RMS jitter = ${data.phasorData.phaseJitterDegRms.toFixed(1)}° (${data.isBelowThreshold ? 'phasor approaches origin → cycle slips!' : 'tight phase arc'}).`,
+        formulaTex: 's_{\\text{lim}}(t)=A_c\\cos\\!\\big(2\\pi f_c t+\\phi_s(t)+\\theta_n(t)\\big)',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
-          { label: 'Zonal BPF Out', role: 'modulated', samples: bpfFrontWave },
-          { label: 'Noisy IF In', role: 'noise', samples: data.chain.ifBpfOut, dashed: true },
+          { label: 'Zonal BPF Out', role: 'modulated', samples: data.chain.postLimiterOut },
+          { label: 'Post-Lim Env', role: 'theory', samples: data.chain.postLimiterEnvelope, dashed: true },
         ],
         rfSliceCount,
         basebandSliceCount: rfSliceCount,
         defaultZoom: 'rf',
-        timePlotTitle: 'Constant-Amp Wave',
-        specPlotTitle: 'Clean Band |S_lim(f)|',
-        freqHz: blockSpectra.limBpf.freqHz,
+        timePlotTitle: 'Zonal Fundamental & Env',
+        specPlotTitle: 'Clean Band (3fc Stripped)',
+        freqHz: blockSpectra.zonal.freqHz,
         specTraces: [
-          { label: '|S_lim(f)|', role: 'modulated', magValues: blockSpectra.limBpf.magV },
+          { label: '|S_lim(f)|', role: 'modulated', magValues: blockSpectra.zonal.magV },
+          { label: 'Pre-Zonal |V_lim|', role: 'noise', magValues: blockSpectra.limiter.magV, dashed: true },
         ],
-        specMinFreqHz: ifSpecMinHz,
-        specMaxFreqHz: ifSpecMaxHz,
+        specMinFreqHz: 0,
+        specMaxFreqHz: Math.min(data.chain.sampleRateHz * 0.48, fc * 3.6),
         extraVisual: (
           <IQPlot
-            title={`Noisy I/Q Phasor Cloud (σφ = ${data.phasorData.phaseJitterDegRms.toFixed(1)}°)`}
+            title={`I/Q Phasor Cloud (σφ=${data.phasorData.phaseJitterDegRms.toFixed(1)}°)`}
             inPhase={data.phasorData.iNoisy}
             quadrature={data.phasorData.qNoisy}
             role={data.isBelowThreshold ? 'noise' : 'modulated'}
-            maxRangeV={2.0}
-            height={200}
+            maxRangeV={Math.max(2.0, carrierAmpV * 1.45)}
+            height={190}
           />
         ),
       },
       {
         id: 'fm-noise-disc',
         section: 'demodulator',
-        diagramTitle: angleMode === 'fm' ? 'Block 6 · dφ/dt' : 'Block 6 · Phase φ',
+        diagramTitle: isFm ? '6 · dφ/dt' : `6 · ${pmDetectorType === 'pll' ? 'PLL' : 'PD'}`,
         diagramSymbol: `${data.clickCount} clicks`,
-        outputWireLabel: 'y_disc(t)',
-        blockTitle:
-          angleMode === 'fm'
-            ? 'FM Frequency Discriminator Pre-LPF (dθ/dt → f² Noise & 2π Clicks)'
-            : 'PM Phase Detector Pre-LPF (θ(t) → Flat Broadband Noise)',
-        ioSummary:
-          angleMode === 'fm'
-            ? `Differentiates instantaneous phase (1/2π) dθ/dt → Detects ${data.clickCount} phase-slip spikes`
-            : `Unwraps instantaneous phase θ(t)/kp → Flat pre-LPF noise`,
-        explanation:
-          angleMode === 'fm'
-            ? 'Because instantaneous frequency equals dθ/dt, differentiation multiplies flat PM noise nq/Ac by j2πf—tilting noise amplitude linearly with f and noise PSD quadratically as f²!'
-            : 'Phase detection does NOT differentiate phase noise, keeping its output PSD flat (N₀/Ac²) across frequency rather than rising as f².',
-        liveEffectNote:
-          data.isBelowThreshold
-            ? `Below threshold knee (${data.measuredThresholdKneeGammaDb} dB): sharp 2π click impulses dominate the raw discriminator trace!`
-            : `Look at the Pre-LPF spectrum up to 4W: high-frequency noise rises as f² before the audio LPF clips off everything above W=${Math.round(
-                data.basebandBwHz,
-              )} Hz.`,
-        statusLabel:
-          data.clickCount > 0 ? `${data.clickCount} 2π clicks` : '0 clicks (clean lock)',
+        outputWireLabel: 'y_det(t)',
+        blockTitle: isFm
+          ? 'FM Frequency Discriminator (dφ/dt → Parabolic f² PSD & 2π Clicks)'
+          : `PM ${pmDetectorType === 'pll' ? `Closed-Loop Type-II PLL (BW=${pllBandwidthHz} Hz)` : 'Unwrapped Phase Detector'} (Flat Phase Noise)`,
+        ioSummary: isFm
+          ? `Differentiates unwrapped phase φ[n]−φ[n−1] → Detected ${data.clickCount} real ±2π phase slips`
+          : `Tracks unwrapped instantaneous phase θ(t)/kp → Flat PSD shaped by ${pmDetectorType === 'pll' ? `|H_PLL(f)|²` : 'unity PD'}`,
+        explanation: isFm
+          ? 'Differentiating phase noise turns flat N₀/(2PR) into parabolic f² noise PSD! At low CNR, sudden 2π encirclements differentiate into sharp positive/negative click impulses.'
+          : 'A phase detector does NOT differentiate phase error, keeping noise PSD approximately flat (shaped cleanly by the closed-loop PLL when active).',
+        liveEffectNote: `Measured PSD slope inside audio LPF: ${data.psdSlopeDbPerOct.toFixed(1)} dB/oct (${isFm ? 'ideal f² = +6.0 dB/oct' : 'ideal flat PD = 0.0 dB/oct'}).`,
+        statusLabel: data.clickCount > 0 ? `${data.clickCount} 2π slips` : '0 phase slips',
         statusTone: data.clickCount > 0 ? 'error' : 'nominal',
-        formulaTex:
-          angleMode === 'fm'
-            ? 'n_o(t) = \\frac{1}{2\\pi k_f}\\frac{d}{dt}\\!\\left(\\frac{n_q(t)}{A_c}\\right) \\implies S_{n_o}(f) = \\frac{N_0 f^2}{A_c^2}'
-            : 'n_o(t) = \\frac{1}{k_p}\\frac{n_q(t)}{A_c} \\implies S_{n_o}(f) = \\frac{N_0}{A_c^2}',
+        formulaTex: isFm
+          ? 'S_{n,\\text{FM}}(f)=\\frac{N_0 f^2}{2 P_R}\\;\\implies\\; P_n=\\frac{N_0 W^3}{3 P_R}'
+          : 'S_{n,\\text{PM}}(f)=|H_{\\text{PLL}}(f)|^2\\frac{N_0}{2 P_R}\\;\\implies\\; \\text{SNR}_{\\text{PM}}=\\frac{k_p^2 P_m P_R}{N_0 W}',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
-          { label: 'Pre-LPF Disc Out', role: 'modulated', samples: data.chain.discPreLpfOut },
-          { label: 'Message m(t)', role: 'theory', samples: data.chain.message, dashed: true },
+          { label: 'Pre-LPF Output', role: 'modulated', samples: data.chain.discPreLpfOut },
+          { label: 'Phase Err (rad)', role: 'noise', samples: data.chain.unwrappedPhaseErrorRad },
         ],
         rfSliceCount: fullSliceCount,
         basebandSliceCount: fullSliceCount,
         defaultZoom: 'baseband',
-        timePlotTitle: 'Pre-LPF Output & Clicks',
-        specPlotTitle: 'Pre-LPF (0..4W Shape)',
+        timePlotTitle: 'Pre-LPF Out & Phase Err',
+        specPlotTitle: 'Pre-LPF Spectrum (0..4W)',
         freqHz: blockSpectra.discPre.freqHz,
-        specTraces: [
-          { label: '|Y_disc(f)|', role: 'modulated', magValues: blockSpectra.discPre.magV },
-        ],
+        specTraces: [{ label: '|Y_disc(f)|', role: 'modulated', magValues: blockSpectra.discPre.magV }],
         specMinFreqHz: 0,
         specMaxFreqHz: Math.max(1200, data.basebandBwHz * 3.8),
       },
       {
         id: 'fm-noise-lpf',
         section: 'demodulator',
-        diagramTitle: 'Block 7 · Audio LPF',
-        diagramSymbol: `SNR ${data.measuredOutputSnrDb.toFixed(1)} dB`,
-        outputWireLabel: 'm̂(t)',
-        blockTitle: `Baseband LPF Output m̂(t) (SNR = ${data.measuredOutputSnrDb.toFixed(
-          1,
-        )} dB · FoM = ${data.fomLinearMeasured.toFixed(1)}×)`,
-        ioSummary: `Cuts out-of-band noise above W = ${Math.round(
-          data.basebandBwHz,
-        )} Hz → Final recovered message`,
+        diagramTitle: '7 · Audio LPF',
+        diagramSymbol: `${Math.round(data.chain.lpfCutoffHz)} Hz`,
+        outputWireLabel: 'v_LPF(t)',
+        blockTitle: `Baseband Audio LPF (Cutoff ${Math.round(data.chain.lpfCutoffHz)} Hz = ${lpfCutoffMultiplier.toFixed(2)}×W)`,
+        ioSummary: `Clips excess f² high-frequency noise above W=${Math.round(data.basebandBwHz)} Hz`,
         explanation:
-          'Integrating parabolic f² noise from 0 to W yields N₀W³/(3Ac²), producing the cubic SNR improvement (3/2)β² (or 3D²) over baseband.',
-        liveEffectNote: `Measured FoM = ${data.fomLinearMeasured.toFixed(
-          2,
-        )} vs Theory = ${data.fomLinearTheory.toFixed(2)} (${
-          data.theorySnrGainDb >= 0 ? '+' : ''
-        }${data.theorySnrGainDb.toFixed(1)} dB gain).`,
-        formulaTex:
-          angleMode === 'fm'
-            ? '\\text{SNR}_{o,\\text{FM}} = 3 D^2 \\overline{m_n^2}\\,\\gamma \\xrightarrow{\\text{tone}} \\frac{3}{2}\\beta^2\\gamma'
-            : '\\text{SNR}_{o,\\text{PM}} = \\beta_p^2 \\overline{m_n^2}\\,\\gamma \\xrightarrow{\\text{tone}} \\frac{1}{2}\\beta_p^2\\gamma',
+          'Integrating parabolic f² noise from −W to +W drops noise power rapidly if W stays tight—but lowering LPF cutoff below 0.9×W distorts high message frequencies.',
+        liveEffectNote: `Output noise power inside LPF = ${data.outputNoisePowerW.toExponential(2)} W (RMS error ${data.rmsErrorV.toFixed(3)} V).`,
+        formulaTex: '\\hat{m}(t)=\\text{LPF}_W\\!\\left\\{y_{\\text{det}}(t)\\right\\}',
         timeAxisSec: data.timeAxisSec,
         timeTraces: [
-          { label: 'Recovered m̂(t)', role: 'recovered', samples: data.chain.postLpfRecovered },
-          { label: 'Original m(t)', role: 'message', samples: data.chain.message, dashed: true },
+          { label: 'Filtered Out', role: 'recovered', samples: data.chain.postLpfRecovered },
+          { label: 'Pre-LPF Noisy', role: 'noise', samples: data.chain.discPreLpfOut, dashed: true },
         ],
         rfSliceCount: fullSliceCount,
         basebandSliceCount: fullSliceCount,
         defaultZoom: 'baseband',
-        timePlotTitle: 'Recovered Output m̂(t)',
-        specPlotTitle: 'Audio |M̂(f)| vs m(t)',
+        timePlotTitle: 'LPF Cuts Hi-Freq Noise',
+        specPlotTitle: 'Post-LPF vs Pre-LPF',
+        freqHz: blockSpectra.out.freqHz,
+        specTraces: [
+          { label: 'Post-LPF', role: 'recovered', magValues: blockSpectra.out.magV },
+          { label: 'Pre-LPF', role: 'noise', magValues: blockSpectra.discPre.magV, dashed: true },
+        ],
+        specMinFreqHz: 0,
+        specMaxFreqHz: Math.max(1000, data.basebandBwHz * 3.0),
+      },
+      {
+        id: 'fm-noise-out',
+        section: 'demodulator',
+        diagramTitle: '8 · Final Out',
+        diagramSymbol: `SNR ${data.measuredOutputSnrDb.toFixed(1)}dB`,
+        outputWireLabel: 'm̂(t)',
+        blockTitle: `Final Recovered Message m̂(t) vs m(t) (SNR ${data.measuredOutputSnrDb.toFixed(1)} dB · SINAD ${data.measuredOutputSinadDb.toFixed(1)} dB)`,
+        ioSummary: `Peak err ${data.peakErrorV.toFixed(3)} V · RMS err ${data.rmsErrorV.toFixed(3)} V · ${data.clickCount} 2π slips`,
+        explanation:
+          'Final comparison of original m(t), recovered m̂(t), and sample-wise error e(t) inside the steady evaluation window.',
+        liveEffectNote: `Measured SNR = ${data.measuredOutputSnrDb.toFixed(2)} dB (Theory = ${data.theoryOutputSnrDb?.toFixed(2) ?? 'N/A'} dB).`,
+        formulaTex: isFm
+          ? '\\text{SNR}_{o,\\text{FM}}=3 D^2 P_m \\gamma,\\; F_{\\text{FM}}=3 D^2 P_m'
+          : '\\text{SNR}_{o,\\text{PM}}=k_p^2 P_m \\frac{P_R}{N_0 W}',
+        timeAxisSec: data.timeAxisSec,
+        timeTraces: [
+          { label: 'Recovered m̂(t)', role: 'recovered', samples: data.chain.postLpfRecovered },
+          { label: 'Original m(t)', role: 'message', samples: data.originalSamples, dashed: true },
+          { label: 'Error e(t)', role: 'noise', samples: data.chain.recoveryError },
+        ],
+        rfSliceCount: fullSliceCount,
+        basebandSliceCount: fullSliceCount,
+        defaultZoom: 'baseband',
+        timePlotTitle: 'Final m̂(t) vs m(t)',
+        specPlotTitle: 'Final |M̂(f)| vs |M(f)|',
         freqHz: blockSpectra.out.freqHz,
         specTraces: [
           { label: '|M̂(f)|', role: 'recovered', magValues: blockSpectra.out.magV },
           { label: '|M(f)|', role: 'message', magValues: blockSpectra.msg.magV, dashed: true },
         ],
         specMinFreqHz: 0,
-        specMaxFreqHz: Math.max(900, data.basebandBwHz * 2.4),
-        extraVisual: (
-          <SpectrumPlot
-            title={angleMode === 'fm' ? 'Parabolic Noise PSD (∝ f²)' : 'Flat PM Noise PSD (∝ 1)'}
-            freqHz={data.noiseSpecFreqHz}
-            traces={[
-              { label: 'Measured Noise PSD', role: 'noise', magValues: data.measuredNoiseSpecMagV },
-              {
-                label: 'f² Parabola Theory',
-                role: 'theory',
-                magValues: data.parabolaTheoryMagV,
-                dashed: true,
-              },
-              {
-                label: 'Flat PM Ref',
-                role: 'carrier',
-                magValues: data.flatTheoryMagV,
-                dashed: true,
-              },
-            ]}
-            yLabelOverride="Noise Power Density"
-            yUnitLabel="V²"
-            maxFreqHz={Math.max(450, data.basebandBwHz * 1.3)}
-            height={200}
-          />
-        ),
+        specMaxFreqHz: Math.max(950, data.basebandBwHz * 2.4),
       },
     ];
   }, [
     angleMode,
-    carrierAmpV,
-    amInterferencePct,
-    gammaDb,
-    limiterEnabled,
-    data,
+    awgnEnabled,
     blockSpectra,
-    zeroCrossTimeSec,
-    rfSliceCount,
-    fullSliceCount,
-    ifSpecMinHz,
-    ifSpecMaxHz,
+    carrierAmpV,
+    data,
+    fadeDepthPct,
     fc,
+    fullSliceCount,
+    gammaDb,
+    ifBwMultiplier,
+    ifSpecMaxHz,
+    ifSpecMinHz,
+    isFm,
+    limiterEnabled,
+    limiterThresholdV,
+    lpfCutoffMultiplier,
+    noiseSeed,
+    pllBandwidthHz,
+    pmDetectorType,
+    rfSliceCount,
+    zeroCrossTimeSec,
   ]);
-
-  const maxYCurve = Math.ceil(Math.max(...data.sweepTheorySnrDb, 55) / 10) * 10;
-  const minYCurve = Math.floor(Math.min(...data.sweepMeasuredSnrDb, -10) / 10) * 10;
-  const kneeSnrY =
-    data.sweepMeasuredSnrDb[data.sweepGammaDb.indexOf(data.measuredThresholdKneeGammaDb)] ??
-    data.measuredThresholdKneeGammaDb + data.theorySnrGainDb - 2;
-
-  const maxFomY = Math.ceil(Math.max(...data.fomVsDTheory, 20) * 1.15);
 
   const readouts: ReadoutItem[] = [
     {
-      id: 'fm-beta',
-      label: `Modulation Index ${angleMode === 'fm' ? 'β = Δf/fm' : 'βp'}`,
-      measured: data.beta.toFixed(2),
-      formula: (peakDevHz / Math.max(1, messageFreqHz)).toFixed(2),
-      unit: 'rad',
-      definition: `D = ${data.devRatioD.toFixed(2)} · Carson BT = ${Math.round(data.carsonBwHz)} Hz`,
+      id: 'fm-if-cnr',
+      label: 'IF Pre-Detection CNR & BT',
+      measured: `${data.preDetectionCnrDb.toFixed(2)} dB`,
+      formula: `${Math.round(data.ifBwHz)} Hz`,
+      unit: '',
+      definition: `Carson BT = ${Math.round(data.carsonBwHz)} Hz · IF Noise = ${data.ifNoisePowerMeasuredW.toExponential(2)} W`,
+      matchesFormula: !data.isBelowThreshold,
+      toleranceNote: data.isBelowThreshold ? 'Below threshold CNR!' : undefined,
+    },
+    {
+      id: 'fm-dev-beta',
+      label: isFm ? 'Peak Dev Δf & Ratio D' : 'PM Sensitivity kp & Dev βp',
+      measured: isFm
+        ? `${Math.round(data.effectivePeakDevHz)} Hz (D=${data.devRatioD.toFixed(2)})`
+        : `${data.pmBetaRad.toFixed(2)} rad (Δf_eff=${Math.round(data.effectivePeakDevHz)} Hz)`,
+      formula: isFm ? `β_FM = ${data.fmBeta.toFixed(2)}` : `kp·Am = ${(pmSensitivityKp * messageAmpV).toFixed(2)} rad`,
+      unit: '',
+      definition: isFm
+        ? `Bandwidth ratio BT/W = ${(data.ifBwHz / Math.max(1, data.basebandBwHz)).toFixed(1)}×`
+        : 'βp = kp·Am stays invariant when fm varies; Δf_PM scales with fm',
       matchesFormula: true,
     },
     {
       id: 'fm-snr',
-      label: `${angleMode.toUpperCase()} Output SNR (Ac = ${carrierAmpV.toFixed(2)}V)`,
-      measured: data.measuredOutputSnrDb.toFixed(2),
-      formula: data.theoryOutputSnrDb.toFixed(2),
+      label: `${angleMode.toUpperCase()} Output SNR & SINAD`,
+      measured: `${data.measuredOutputSnrDb.toFixed(2)} / ${data.measuredOutputSinadDb.toFixed(2)}`,
+      formula: data.theoryOutputSnrDb !== null ? data.theoryOutputSnrDb.toFixed(2) : 'N/A',
       unit: 'dB',
-      definition:
-        angleMode === 'fm'
-          ? `3D²·Pm·γ + Ac gain (+${data.theorySnrGainDb.toFixed(1)} dB)`
-          : `βp²·Pm·γ + Ac gain (+${data.theorySnrGainDb.toFixed(1)} dB)`,
-      matchesFormula: Math.abs(data.measuredOutputSnrDb - data.theoryOutputSnrDb) < 3.5,
-      toleranceNote: !limiterEnabled && amInterferencePct > 10 ? 'AM leakage (Limiter OFF)' : data.isBelowThreshold ? 'Threshold clicks' : undefined,
+      definition: `Ac = ${carrierAmpV.toFixed(2)} V · Limiter ${limiterEnabled ? 'ON (±Ac)' : 'BYPASSED'} · PSD slope ${data.psdSlopeDbPerOct.toFixed(1)} dB/oct`,
+      matchesFormula:
+        data.theoryOutputSnrDb !== null
+          ? Math.abs(data.measuredOutputSnrDb - data.theoryOutputSnrDb) < 3.5
+          : null,
+      toleranceNote: !limiterEnabled && fadeDepthPct > 15
+        ? 'AM fade leaking (Limiter OFF)'
+        : data.isBelowThreshold
+        ? 'Threshold clicks'
+        : undefined,
     },
     {
-      id: 'fm-knee',
-      label: 'Measured Threshold Knee γ',
-      measured: data.measuredThresholdKneeGammaDb.toFixed(1),
-      formula: `IF CNR ≈ ${data.measuredThresholdKneeIfCnrDb.toFixed(1)}`,
-      unit: 'dB',
-      definition: 'Dynamically measured from discriminator SNR sweep',
-      matchesFormula: true,
-    },
-    {
-      id: 'fm-clicks',
-      label: 'Clicks & Zero-Crossing Jitter',
-      measured: `${data.clickCount} / ${data.zeroCrossings.jitterRmsUs.toFixed(1)} μs`,
-      formula: data.isBelowThreshold ? '> 0 clicks' : '0 clicks',
+      id: 'fm-fom-knee',
+      label: isFm ? 'FM Figure of Merit & Knee' : 'Measured Threshold Knee',
+      measured: isFm
+        ? `F=${data.fomLinearMeasured.toFixed(2)}× (Knee ${data.measuredThresholdKneeGammaDb} dB)`
+        : `Knee γ≈${data.measuredThresholdKneeGammaDb} dB`,
+      formula: isFm
+        ? `Theory F=${data.fomLinearTheory?.toFixed(2) ?? '—'} (${data.fomLinearTheory ? `${(10 * Math.log10(data.fomLinearTheory)).toFixed(2)} dB` : ''})`
+        : `No D² FoM for PM (use SNR_PM)`,
       unit: '',
-      definition: `Limiter ${limiterEnabled ? 'ON (±Ac)' : 'BYPASSED'} · σφ=${data.phasorData.phaseJitterDegRms.toFixed(1)}°`,
-      matchesFormula: limiterEnabled ? (data.isBelowThreshold ? data.clickCount >= 0 : data.clickCount === 0) : null,
+      definition: `Knee measured where ΔSNR > 3 dB below high-CNR line (IF CNR ≈ ${data.measuredThresholdKneeIfCnrDb.toFixed(1)} dB)`,
+      matchesFormula: !data.isBelowThreshold,
+    },
+    {
+      id: 'fm-slips',
+      label: 'Phase Jitter RMS & 2π Cycle Slips',
+      measured: `${data.phaseErrRmsDeg.toFixed(1)}° / ${data.clickCount} slips`,
+      formula: data.isBelowThreshold ? '> 0 slips' : '0 slips',
+      unit: '',
+      definition: `Zero-crossing jitter = ${data.zeroCrossings.jitterRmsUs.toFixed(2)} μs · Peak err = ${data.peakErrorV.toFixed(3)} V`,
+      matchesFormula: data.clickCount === 0,
     },
   ];
 
   const observations = [
-    angleMode === 'fm'
-      ? `FM differentiates phase noise (dθ/dt), turning flat noise into a rising f² parabolic PSD up to W = ${Math.round(data.basebandBwHz)} Hz and yielding +${data.theorySnrGainDb.toFixed(1)} dB SNR gain (FoM = ${data.fomLinearTheory.toFixed(1)}).`
-      : `Switching to PM skips frequency differentiation, flattening output noise PSD across 0–${Math.round(data.basebandBwHz)} Hz (FoM = ${data.fomLinearTheory.toFixed(1)}).`,
+    isFm
+      ? `FM differentiates phase noise (f² PSD, measured slope ${data.psdSlopeDbPerOct.toFixed(1)} dB/oct vs +6 dB/oct ideal): at D = ${data.devRatioD.toFixed(2)}, theoretical FoM is ${data.fomLinearTheory?.toFixed(2)}× (${data.fomLinearTheory ? `${(10 * Math.log10(data.fomLinearTheory)).toFixed(2)} dB` : '—'}).`
+      : `PM keeps βp = kp·Am = ${data.pmBetaRad.toFixed(2)} rad constant even as fm changes, while effective frequency deviation Δf_PM = ${Math.round(data.effectivePeakDevHz)} Hz tracks dm/dt and noise PSD stays flatter (${data.psdSlopeDbPerOct.toFixed(1)} dB/oct, shaped by ${pmDetectorType === 'pll' ? `PLL BW ${pllBandwidthHz} Hz` : 'unity PD'}).`,
     limiterEnabled
-      ? `Hard Limiter clamps peaks to ±${carrierAmpV.toFixed(2)} V (spawning 3fc removed by Zonal BPF), rejecting ${amInterferencePct}% AM interference completely; doubling Ac cuts N₀/Ac² noise by −6 dB.`
-      : `Bypassing the Hard Limiter lets ${amInterferencePct}% AM fading leak straight into the detector, dropping output SNR to ${data.measuredOutputSnrDb.toFixed(1)} dB!`,
-    data.isBelowThreshold
-      ? `Threshold crossed (γ = ${gammaDb} dB ≤ knee ${data.measuredThresholdKneeGammaDb} dB): phasor jitter hits ${data.phasorData.phaseJitterDegRms.toFixed(1)}° (${data.zeroCrossings.jitterRmsUs.toFixed(1)} μs zero-crossing jitter) and ${data.clickCount} 2π spikes crackle in audio.`
-      : `Above measured knee (${data.measuredThresholdKneeGammaDb} dB); press Sweep γ or lower γ to watch zero-crossing jitter and 2π clicks erupt.`,
+      ? `Hard Limiter clamps peaks to ±${carrierAmpV.toFixed(2)} V (generating 3fc & 5fc cleaned by Zonal BPF), eliminating ${fadeDepthPct}% AM fading distortion—though it cannot erase phase jitter or threshold clicks.`
+      : `Limiter BYPASSED: ${fadeDepthPct}% channel fading leaks straight into demodulation, cutting output SNR to ${data.measuredOutputSnrDb.toFixed(1)} dB.`,
+    data.clickCount > 0
+      ? `Threshold crossed (γ = ${gammaDb} dB ≤ knee ${data.measuredThresholdKneeGammaDb} dB): ${data.clickCount} genuine 2π cycle slips detected (${data.phaseErrRmsDeg.toFixed(1)}° RMS), spiking discriminator output and crackling in audio.`
+      : `Above measured threshold knee (γ ≈ ${data.measuredThresholdKneeGammaDb} dB): 0 cycle slips. Click Below Threshold or Cycle-Slip preset to trigger real 2π phase encirclements.`,
   ];
 
-  const sliceLen = Math.min(480, data.timeAxisSec.length);
+  const sliceLen = Math.min(800, data.timeAxisSec.length);
 
   return (
     <PageTemplate
       groupLabel="Noise and link"
       title="Noise in FM"
-      note="Trace FM and PM noise block by block from noisy channel & AM fading through Carson IF BPF, Hard Limiter (±Ac), Zonal BPF, and Discriminator/Phase Detector. Tune γ, Δf, carrier amplitude Ac, Limiter ON/OFF, or flip FM ↔ PM to observe parabolic f² vs flat noise and 2π threshold clicks."
+      note="Compare Frequency Modulation (FM) and Phase Modulation (PM) inside one physical 8-stage noise chain: TX → Channel Fading + AWGN → Carson IF BPF → 4× Oversampled Hard Limiter → Zonal BPF → Discriminator / Phase Detector & Closed-Loop PLL → Baseband LPF → Output."
       formulas={[
         {
-          label: 'Pre & Post SNR (FM / PM)',
-          tex: '\\text{SNR}_{\\text{pre}}=\\frac{A_c^2}{2 N_0 B_T},\\quad \\text{SNR}_{o,\\text{FM}}=\\frac{3 k_f^2 P_m A_c^2}{2 W^3 N_0},\\quad \\text{SNR}_{o,\\text{PM}}=\\frac{k_p^2 P_m A_c^2}{2 W N_0}',
+          label: 'FM Output SNR & FoM',
+          tex: 'S_{n,\\text{FM}}(f)=\\frac{N_0 f^2}{2 P_R},\\quad \\text{SNR}_{o,\\text{FM}}=\\frac{3 P_R (\\Delta f)^2}{2 N_0 W^3},\\quad F_{\\text{FM}}\\approx\\frac{3}{2}D^2',
         },
         {
-          label: 'FOM & Noise PSD',
-          tex: '\\text{FOM}_{\\text{FM}}=3D^2 P_m\\;(\\tfrac{3}{2}\\beta^2\\text{ tone}),\\quad \\text{FOM}_{\\text{PM}}=k_p^2 P_m,\\quad S_{n_o,\\text{FM}}(f)=\\frac{N_0 f^2}{A_c^2}',
+          label: 'PM Signal & Loop Model',
+          tex: '\\Delta f_{\\text{PM}}=k_p A_m f_m,\\; S_{n,\\text{PM}}(f)=|H_{\\text{PLL}}(f)|^2\\frac{N_0}{2 P_R},\\; \\text{SNR}_{o,\\text{PM}}=\\frac{k_p^2 P_m P_R}{N_0 W}',
         },
       ]}
       visualsAndControls={
@@ -598,6 +702,9 @@ export function NoiseInFmPage() {
                 onMessageFreqChange={setMessageFreqHz}
                 messageAmpV={messageAmpV}
                 onMessageAmpChange={setMessageAmpV}
+                audioBandwidthHz={audioBandwidthHz}
+                onAudioBandwidthChange={setAudioBandwidthHz}
+                effectiveBandwidthHz={data.basebandBwHz}
                 playingTarget={playingTarget}
                 onTogglePlay={togglePlay}
                 onAudioFileLoaded={(samples, fs, name) => {
@@ -606,74 +713,51 @@ export function NoiseInFmPage() {
                   setAudioFileName(name);
                 }}
                 audioFileName={audioFileName}
-                freqMinHz={120}
-                freqMaxHz={340}
+                audioSampleRateHz={customSampleRate}
+                freqMinHz={100}
+                freqMaxHz={450}
               />
 
               <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3.5">
-                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2">
                   <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                    FM/PM Noise &amp; Limiter Controls
+                    FM/PM Noise &amp; Limiter
                   </h2>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setNoiseSeed((s) => (s * 73 + 29) % 9973)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-surface-muted)]"
+                      title="Generate a fresh independent noise realization"
+                    >
+                      <Dices className="h-3 w-3" aria-hidden="true" />
+                      <span>New noise</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         setSweepingAc(false);
-                        if (!sweepingGamma && gammaDb <= 4) setGammaDb(32);
+                        if (!sweepingGamma && gammaDb <= 3) setGammaDb(34);
                         setSweepingGamma((v) => !v);
                       }}
                       className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
                         sweepingGamma
                           ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                          : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
+                          : 'border-[var(--border-hairline)] hover:bg-[var(--bg-surface-muted)]'
                       }`}
                     >
-                      {sweepingGamma ? (
-                        <>
-                          <Pause className="h-3 w-3" aria-hidden="true" />
-                          <span>Stop γ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-3 w-3" aria-hidden="true" />
-                          <span>Sweep γ</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSweepingGamma(false);
-                        setSweepingAc((v) => !v);
-                      }}
-                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors ${
-                        sweepingAc
-                          ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                          : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
-                      }`}
-                    >
-                      {sweepingAc ? (
-                        <>
-                          <Pause className="h-3 w-3" aria-hidden="true" />
-                          <span>Stop Ac</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-3 w-3" aria-hidden="true" />
-                          <span>Animate Ac</span>
-                        </>
-                      )}
+                      {sweepingGamma ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                      <span>{sweepingGamma ? 'Stop γ' : 'Sweep γ'}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Angle Mode FM vs PM */}
+                {/* Angle Mode Selector: FM vs PM inside Noise in FM */}
                 <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
                       { id: 'fm', label: 'FM (f² Noise)' },
-                      { id: 'pm', label: 'PM (Flat Noise)' },
+                      { id: 'pm', label: 'PM (Flat / PLL)' },
                     ] as const
                   ).map((m) => (
                     <button
@@ -691,65 +775,78 @@ export function NoiseInFmPage() {
                   ))}
                 </div>
 
-                {/* Hard Limiter Toggle */}
-                <div className="grid grid-cols-2 gap-1.5">
+                {/* Hard Limiter & AWGN toggles */}
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setLimiterEnabled(true)}
-                    className={`px-2 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                    className={`px-1.5 py-1.5 text-[11px] font-medium rounded border transition-colors ${
                       limiterEnabled
                         ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
                     }`}
                   >
-                    Limiter ON (±Ac)
+                    Limiter ON
                   </button>
                   <button
                     type="button"
                     onClick={() => setLimiterEnabled(false)}
-                    className={`px-2 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                    className={`px-1.5 py-1.5 text-[11px] font-medium rounded border transition-colors ${
                       !limiterEnabled
                         ? 'bg-amber-600 text-white border-amber-600'
                         : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
                     }`}
                   >
-                    Bypass Limiter
+                    Bypass Lim
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAwgnEnabled((v) => !v)}
+                    className={`px-1.5 py-1.5 text-[11px] font-medium rounded border transition-colors ${
+                      awgnEnabled
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-slate-600 text-white border-slate-600'
+                    }`}
+                  >
+                    AWGN {awgnEnabled ? 'ON' : 'OFF'}
                   </button>
                 </div>
 
-                {/* Quick Presets */}
-                <div className="grid grid-cols-3 gap-1.5">
+                {/* 7 Demonstration Presets */}
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: 'quiet', label: 'Quiet' },
+                      { id: 'slide30-d2', label: 'D=2 Sl.30' },
+                      { id: 'normal', label: 'Normal' },
+                      { id: 'near-knee', label: 'Near Knee' },
+                      { id: 'below-threshold', label: 'Threshold' },
+                      { id: 'am-fade', label: 'AM Fade' },
+                      { id: 'cycle-slip', label: '2π Slips' },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyPreset(p.id)}
+                      className="px-1.5 py-1 text-[10px] font-medium rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)] truncate"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     onClick={() => {
                       setSweepingGamma(false);
-                      setGammaDb(28);
-                      setPeakDevHz(1000);
-                      setLimiterEnabled(true);
+                      setSweepingAc((v) => !v);
                     }}
-                    className="px-1.5 py-1 text-[11px] font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)]"
+                    className={`px-1.5 py-1 text-[10px] font-medium rounded border truncate ${
+                      sweepingAc
+                        ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface-muted)]'
+                    }`}
                   >
-                    Quiet FM
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSweepingGamma(false);
-                      setGammaDb(data.measuredThresholdKneeGammaDb);
-                    }}
-                    className="px-1.5 py-1 text-[11px] font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)]"
-                  >
-                    At Knee
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSweepingGamma(false);
-                      setGammaDb(Math.max(4, data.measuredThresholdKneeGammaDb - 8));
-                    }}
-                    className="px-1.5 py-1 text-[11px] font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--accent-primary)]"
-                  >
-                    Click Noise
+                    {sweepingAc ? 'Stop Ac' : 'Anim Ac'}
                   </button>
                 </div>
 
@@ -772,27 +869,89 @@ export function NoiseInFmPage() {
                   />
                 </label>
 
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[var(--text-secondary)]">
-                      Peak Deviation Δf (β={data.beta.toFixed(2)})
-                    </span>
-                    <span className="font-mono tabular-nums font-medium">{peakDevHz} Hz</span>
+                {isFm ? (
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        Peak Deviation Δf (D={data.devRatioD.toFixed(2)})
+                      </span>
+                      <span className="font-mono tabular-nums font-medium">{fmPeakDevHz} Hz</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={150}
+                      max={2000}
+                      step={50}
+                      value={fmPeakDevHz}
+                      onChange={(e) => setFmPeakDevHz(Number(e.target.value))}
+                      className="w-full accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                ) : (
+                  <div className="space-y-2.5 pt-1 border-t border-[var(--border-hairline)]">
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-[var(--text-secondary)]">
+                          Phase Sensitivity kp (βp={data.pmBetaRad.toFixed(2)} rad)
+                        </span>
+                        <span className="font-mono tabular-nums font-medium">{pmSensitivityKp.toFixed(2)} rad/V</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={4.0}
+                        step={0.1}
+                        value={pmSensitivityKp}
+                        onChange={(e) => setPmSensitivityKp(Number(e.target.value))}
+                        className="w-full accent-[var(--accent-primary)]"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'unwrapped', label: 'Unwrapped PD' },
+                          { id: 'pll', label: '2nd-Order PLL' },
+                        ] as const
+                      ).map((pd) => (
+                        <button
+                          key={pd.id}
+                          type="button"
+                          onClick={() => setPmDetectorType(pd.id)}
+                          className={`px-2 py-1 text-[11px] font-medium rounded border ${
+                            pmDetectorType === pd.id
+                              ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                          }`}
+                        >
+                          {pd.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {pmDetectorType === 'pll' && (
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-[var(--text-secondary)]">PLL Loop Bandwidth</span>
+                          <span className="font-mono tabular-nums font-medium">{pllBandwidthHz} Hz</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={150}
+                          max={1800}
+                          step={50}
+                          value={pllBandwidthHz}
+                          onChange={(e) => setPllBandwidthHz(Number(e.target.value))}
+                          className="w-full accent-[var(--accent-primary)]"
+                        />
+                      </label>
+                    )}
                   </div>
-                  <input
-                    type="range"
-                    min={150}
-                    max={2000}
-                    step={50}
-                    value={peakDevHz}
-                    onChange={(e) => setPeakDevHz(Number(e.target.value))}
-                    className="w-full accent-[var(--accent-primary)]"
-                  />
-                </label>
+                )}
 
                 <label className="block space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[var(--text-secondary)]">Carrier Amplitude Ac (1/Ac² noise)</span>
+                    <span className="text-[var(--text-secondary)]">Carrier Amplitude Ac (N₀/Ac² noise)</span>
                     <span className="font-mono tabular-nums font-medium">{carrierAmpV.toFixed(2)} V</span>
                   </div>
                   <input
@@ -806,134 +965,112 @@ export function NoiseInFmPage() {
                   />
                 </label>
 
-                <label className="block space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[var(--text-secondary)]">Channel AM Interference</span>
-                    <span className="font-mono tabular-nums font-medium">{amInterferencePct}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={50}
-                    step={5}
-                    value={amInterferencePct}
-                    onChange={(e) => setAmInterferencePct(Number(e.target.value))}
-                    className="w-full accent-[var(--accent-primary)]"
-                  />
-                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">IF BW Mult</span>
+                      <span className="font-mono">{ifBwMultiplier.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.5}
+                      step={0.1}
+                      value={ifBwMultiplier}
+                      onChange={(e) => setIfBwMultiplier(Number(e.target.value))}
+                      className="w-full accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Fade Depth</span>
+                      <span className="font-mono">{fadeDepthPct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={65}
+                      step={5}
+                      value={fadeDepthPct}
+                      onChange={(e) => setFadeDepthPct(Number(e.target.value))}
+                      className="w-full accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                </div>
 
-                <div className="text-[11px] font-mono text-[var(--text-muted)] bg-[var(--bg-surface-muted)] px-2.5 py-2 rounded border border-[var(--border-hairline)]">
-                  IF CNR: {data.ifCnrDb.toFixed(1)} dB · Clicks: {data.clickCount} · σφ: {data.phasorData.phaseJitterDegRms.toFixed(1)}°
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Audio LPF</span>
+                      <span className="font-mono">{lpfCutoffMultiplier.toFixed(2)}×W</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={2.4}
+                      step={0.05}
+                      value={lpfCutoffMultiplier}
+                      onChange={(e) => setLpfCutoffMultiplier(Number(e.target.value))}
+                      className="w-full accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">Limiter V_th</span>
+                      <span className="font-mono">{limiterThresholdV.toFixed(2)} V</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.8}
+                      step={0.05}
+                      value={limiterThresholdV}
+                      onChange={(e) => setLimiterThresholdV(Number(e.target.value))}
+                      className="w-full accent-[var(--accent-primary)]"
+                    />
+                  </label>
+                </div>
+
+                <div className="text-[11px] font-mono text-[var(--text-muted)] bg-[var(--bg-surface-muted)] px-2.5 py-2 rounded border border-[var(--border-hairline)] flex justify-between">
+                  <span>IF CNR: {data.preDetectionCnrDb.toFixed(1)} dB</span>
+                  <span>2π Slips: {data.clickCount}</span>
                 </div>
               </div>
             </div>
 
             <div className="lg:col-span-8 space-y-4">
-              <TheoryCurvePlot
-                title={`${angleMode.toUpperCase()} Output SNR vs Input SNR γ (Measured Knee Marked)`}
-                xLabel="Reference Input SNR γ (dB)"
-                yLabel="Output SNR (dB)"
-                xUnit="dB"
-                yUnit="dB"
-                xRange={[0, 36]}
-                yRange={[minYCurve, maxYCurve]}
-                series={[
-                  {
-                    label: `Measured ${angleMode.toUpperCase()} (β=${data.beta.toFixed(1)}, Ac=${carrierAmpV.toFixed(1)}V)`,
-                    role: 'modulated',
-                    x: data.sweepGammaDb,
-                    y: data.sweepMeasuredSnrDb,
-                  },
-                  {
-                    label: angleMode === 'fm' ? 'Theory (3/2)β²γ' : 'Theory (1/2)βp²γ',
-                    role: 'theory',
-                    x: data.sweepGammaDb,
-                    y: data.sweepTheorySnrDb,
-                    dashed: true,
-                  },
-                ]}
-                kneeAnnotation={{
-                  x: data.measuredThresholdKneeGammaDb,
-                  y: kneeSnrY,
-                  label: `Knee γ=${data.measuredThresholdKneeGammaDb} dB (CNR_IF=${data.measuredThresholdKneeIfCnrDb.toFixed(1)} dB)`,
-                }}
-                height={290}
-                testId="fm-threshold-knee-curve"
-              />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <SpectrumPlot
-                  title={angleMode === 'fm' ? 'Parabolic Noise PSD (∝ f²)' : 'Flat PM Noise PSD (∝ 1)'}
-                  freqHz={data.noiseSpecFreqHz}
-                  traces={[
-                    {
-                      label: 'Measured Noise PSD',
-                      role: 'noise',
-                      magValues: data.measuredNoiseSpecMagV,
-                    },
-                    {
-                      label: 'Theory ∝ f² Parabola',
-                      role: 'theory',
-                      magValues: data.parabolaTheoryMagV,
-                      dashed: true,
-                    },
-                    {
-                      label: 'Flat PM Ref',
-                      role: 'carrier',
-                      magValues: data.flatTheoryMagV,
-                      dashed: true,
-                    },
-                  ]}
-                  yLabelOverride="Noise Power Density"
-                  yUnitLabel="V²"
-                  maxFreqHz={Math.max(450, data.basebandBwHz * 1.35)}
-                  height={255}
-                  testId="fm-parabolic-noise-spectrum"
-                />
-
-                <TheoryCurvePlot
-                  title="FoM vs Deviation Ratio D"
-                  xLabel="Deviation Ratio D = Δf / W"
-                  yLabel="F (linear scale)"
-                  xUnit=""
-                  yUnit="×"
-                  xRange={[0, 3.25]}
-                  yRange={[0, maxFomY]}
-                  series={[
-                    {
-                      label: `Measured ${angleMode.toUpperCase()} F`,
-                      role: 'recovered',
-                      x: data.fomVsDAxis,
-                      y: data.fomVsDMeasured,
-                    },
-                    {
-                      label: angleMode === 'fm' ? 'Ideal FM F = 3D²·Pm' : 'Ideal PM F = D²·Pm',
-                      role: 'theory',
-                      x: data.fomVsDAxis,
-                      y: data.fomVsDTheory,
-                      dashed: true,
-                    },
-                    {
-                      label: 'Baseband Ref (F = 1)',
-                      role: 'noise',
-                      x: data.fomVsDAxis,
-                      y: data.fomBasebandRef,
-                      dashed: true,
-                    },
-                  ]}
-                  kneeAnnotation={{
-                    x: Math.min(3.2, Math.max(0, data.devRatioD)),
-                    y: Math.min(maxFomY * 0.92, data.fomLinearTheory),
-                    label: `D=${data.devRatioD.toFixed(1)}, F=${data.fomLinearTheory.toFixed(1)}`,
-                  }}
-                  height={255}
-                  testId="fm-fom-vs-d"
-                />
+              <div
+                className={`text-xs font-medium px-3 py-2 rounded border ${
+                  !limiterEnabled && fadeDepthPct >= 20
+                    ? 'bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                    : data.isBelowThreshold || data.clickCount > 0
+                    ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                <span className="font-semibold">
+                  {data.clickCount > 0
+                    ? `Below Threshold (${data.clickCount} real 2π cycle slips): `
+                    : !limiterEnabled && fadeDepthPct >= 20
+                    ? `Hard Limiter Bypassed (${fadeDepthPct}% AM fade leaking): `
+                    : data.isBelowThreshold
+                    ? `Near / Below Threshold Knee (IF CNR ${data.preDetectionCnrDb.toFixed(1)} dB): `
+                    : `Linear Above Threshold (IF CNR ${data.preDetectionCnrDb.toFixed(1)} dB): `}
+                </span>
+                {data.clickCount > 0
+                  ? 'Carrier + noise phasor encircled origin, generating ±2π phase jumps that spike discriminator output.'
+                  : !limiterEnabled && fadeDepthPct >= 20
+                  ? 'Enable the Hard Limiter to clip envelope ripple back to flat ±Ac.'
+                  : isFm
+                  ? `Parabolic f² noise shaped inside W=${Math.round(data.basebandBwHz)} Hz; FoM ≈ ${(data.fomLinearTheory ?? 0).toFixed(2)}×.`
+                  : `PM βp = ${data.pmBetaRad.toFixed(2)} rad stays fixed while Δf_PM = ${Math.round(data.effectivePeakDevHz)} Hz scales with dm/dt.`}
               </div>
+
+              <FmPmComparisonPanels data={data} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <PhasorPlot
-                  title={`Carrier + Noise Phasor (${data.phasorData.phaseJitterDegRms.toFixed(1)}°)`}
+                  title={`Carrier + Noise Phasor (σφ=${data.phasorData.phaseJitterDegRms.toFixed(1)}°)`}
                   maxRadiusV={Math.max(2.2, carrierAmpV + 1.1)}
                   animate={true}
                   vectors={[
@@ -945,7 +1082,7 @@ export function NoiseInFmPage() {
                       phaseRad: 0,
                     },
                     {
-                      label: 'Noise nc',
+                      label: 'In-phase nc',
                       role: 'noise',
                       amplitudeV: noisePhasorAmp * 0.72,
                       frequencyHz: 185,
@@ -959,51 +1096,35 @@ export function NoiseInFmPage() {
                       phaseRad: Math.PI / 2,
                     },
                   ]}
-                  height={245}
+                  height={240}
                   testId="fm-noise-phasor"
                 />
 
-                <TimePlot
-                  title={`RF Zero-Crossings (${data.zeroCrossings.jitterRmsUs.toFixed(1)} μs)`}
-                  timeAxisSec={zeroCrossTimeSec}
-                  traces={[
-                    {
-                      label: 'Clean TX',
-                      role: 'theory',
-                      samples: data.zeroCrossings.cleanWave,
-                      dashed: true,
-                    },
-                    {
-                      label: 'Noisy IF',
-                      role: 'carrier',
-                      samples: data.zeroCrossings.noisyWave,
-                    },
-                  ]}
-                  height={245}
-                  testId="fm-zero-crossings"
+                <IQPlot
+                  title={`Complex Baseband I/Q Trajectory`}
+                  inPhase={data.phasorData.iNoisy}
+                  quadrature={data.phasorData.qNoisy}
+                  role={data.isBelowThreshold ? 'noise' : 'modulated'}
+                  maxRangeV={Math.max(2.0, carrierAmpV * 1.45)}
+                  height={240}
+                  testId="fm-phasor-iq-card"
                 />
               </div>
 
               <OriginalVsRecoveredPlot
-                title={`${angleMode.toUpperCase()} Output ${
-                  !limiterEnabled && amInterferencePct > 10
-                    ? '(AM Fading Leaking — Limiter Bypassed!)'
-                    : data.isBelowThreshold
-                    ? '(2π Threshold Clicks Active!)'
-                    : '(Clean Recovery)'
-                }`}
+                title={`${angleMode.toUpperCase()} Recovery (SNR ${data.measuredOutputSnrDb.toFixed(1)} dB · ${data.clickCount} Slips)`}
                 timeAxisSec={data.timeAxisSec.slice(0, sliceLen)}
                 originalSamples={data.originalSamples.slice(0, sliceLen)}
-                recoveredSamples={data.recoveredSamples.slice(0, sliceLen)}
-                height={220}
+                recoveredSamples={data.chain.postLpfRecovered.slice(0, sliceLen)}
+                height={225}
                 testId="fm-clicks-orig-vs-rec"
               />
             </div>
           </div>
 
           <BlockFlowExplorer
-            title={`Stage-by-Stage ${angleMode.toUpperCase()} Noise Chain (TX → Channel & AM Fade → Carson IF BPF → Hard Limiter → Zonal BPF → Discriminator → LPF)`}
-            subtitle="Inspect time waveforms, spectra, 3fc limiter harmonics, I/Q phase jitter, and 2π click impulses at every block."
+            title={`Stage-by-Stage 8-Block ${angleMode.toUpperCase()} Pipeline (TX → Channel & Fade → Carson IF → Limiter → Zonal BPF → Disc/PD → LPF → Output)`}
+            subtitle="Click any block to inspect the real waveforms, odd 3fc/5fc limiter harmonics, I/Q phase jitter, 2π cycle slips, and final message recovery."
             blocks={blocks}
             defaultSelectedId="fm-noise-disc"
           />
