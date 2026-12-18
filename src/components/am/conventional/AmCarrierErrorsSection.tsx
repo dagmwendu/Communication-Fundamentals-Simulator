@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import {
-  evaluateConventionalAmCarrierErrors,
-  type AmSourceKind,
-} from '../../../engine/amplitudeModulation';
+  evaluateConventionalAmCarrierErrorsLab,
+  type ConventionalAmWaveform,
+  type PulsePolarity,
+} from '../../../engine/conventionalAmLab';
 import { MathFormula } from '../../MathBlock';
 import { SpectrumPlot, TimePlot } from '../../plots';
 
 export interface AmCarrierErrorsSectionProps {
-  sourceKind: AmSourceKind;
+  sourceKind: ConventionalAmWaveform;
+  pulseDutyCycle?: number;
+  pulsePolarity?: PulsePolarity;
   messageFreqHz: number;
   messageAmpV: number;
   carrierAmpV: number;
@@ -22,6 +25,8 @@ export interface AmCarrierErrorsSectionProps {
 
 export function AmCarrierErrorsSection({
   sourceKind,
+  pulseDutyCycle = 0.35,
+  pulsePolarity = 'bipolar',
   messageFreqHz,
   messageAmpV,
   carrierAmpV,
@@ -37,8 +42,10 @@ export function AmCarrierErrorsSection({
 
   const errData = useMemo(
     () =>
-      evaluateConventionalAmCarrierErrors({
-        sourceKind,
+      evaluateConventionalAmCarrierErrorsLab({
+        waveform: sourceKind,
+        pulseDutyCycle,
+        pulsePolarity,
         messageFreqHz,
         messageAmpV,
         carrierAmpV,
@@ -53,6 +60,8 @@ export function AmCarrierErrorsSection({
       }),
     [
       sourceKind,
+      pulseDutyCycle,
+      pulsePolarity,
       messageFreqHz,
       messageAmpV,
       carrierAmpV,

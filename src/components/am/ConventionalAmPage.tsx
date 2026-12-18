@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ConventionalAmModulatorMethod } from '../../engine/amplitudeModulation';
 import {
-  evaluateConventionalAmChain,
-  type AmSourceKind,
-  type ConventionalAmModulatorMethod,
-} from '../../engine/amplitudeModulation';
+  evaluateCoherentPhaseSweep,
+  evaluateConventionalAmLab,
+  evaluateModulationIndexSweep,
+  type ConventionalAmWaveform,
+  type PulsePolarity,
+} from '../../engine/conventionalAmLab';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
-import { MathFormula } from '../MathBlock';
 import { PageTemplate, type ReadoutItem } from '../PageTemplate';
 import {
   PhasorPlot,
@@ -15,8 +17,11 @@ import {
 } from '../plots';
 import { AmCarrierErrorsSection } from './conventional/AmCarrierErrorsSection';
 import { AmDemodulationSection } from './conventional/AmDemodulationSection';
+import { AmDetectorComparisonSection } from './conventional/AmDetectorComparisonSection';
 import { AmGenerationSection } from './conventional/AmGenerationSection';
-import { SignalSourceCard } from './SignalSourceCard';
+import { AmModulationExplorerSection } from './conventional/AmModulationExplorerSection';
+import { AmPowerEfficiencySection } from './conventional/AmPowerEfficiencySection';
+import { ConventionalAmSourceCard } from './conventional/ConventionalAmSourceCard';
 import { useChainAudio } from './useChainAudio';
 
 const AM_USES_ROWS = [
@@ -30,31 +35,23 @@ const AM_USES_ROWS = [
   { service: "Citizens' Band", band: '≈ 27 MHz', notes: 'AM and SSB' },
 ];
 
-const MU_DEMO_PRESETS: Array<{
-  mu: number;
-  regime: string;
-  summary: string;
-}> = [
-  { mu: 0.25, regime: 'Under-modulated', summary: 'Small sidebands (η = 3.0%); wide safety margin above zero-crossing.' },
-  { mu: 0.64, regime: 'Under-modulated', summary: 'Typical broadcast index (η = 17.0%); clean positive envelope.' },
-  { mu: 1.0, regime: 'Critical (μ = 1)', summary: 'Envelope touches zero cleanly; max distortionless tone efficiency 33.33%.' },
-  { mu: 1.2, regime: 'Over-modulated', summary: 'Envelope crosses zero (phase flips 180°); passive diode detector fails!' },
-];
-
 export function ConventionalAmPage() {
   const resetCounter = useSimulatorStore((s) => s.resetCounter);
   const linkChannelSync = useSimulatorStore((s) => s.linkChannelSync);
 
   const [modulatorMethod, setModulatorMethod] =
-    useState<ConventionalAmModulatorMethod>('square-law');
-  const [sourceKind, setSourceKind] = useState<AmSourceKind>('sinusoid');
+    useState<ConventionalAmModulatorMethod>('direct');
+  const [sourceKind, setSourceKind] = useState<ConventionalAmWaveform>('sinusoid');
+  const [pulseDutyCycle, setPulseDutyCycle] = useState(0.35);
+  const [pulsePolarity, setPulsePolarity] = useState<PulsePolarity>('bipolar');
   const [messageFreqHz, setMessageFreqHz] = useState(140);
   const [messageAmpV, setMessageAmpV] = useState(1.0);
   const [carrierAmpV, setCarrierAmpV] = useState(1.8);
   const [carrierHz, setCarrierHz] = useState(3500);
-  const [modulationIndex, setModulationIndex] = useState(0.64);
+  const [modulationIndex, setModulationIndex] = useState(1.0);
+  const [coherentPhaseErrorDeg, setCoherentPhaseErrorDeg] = useState(0);
   const [a1Coeff, setA1Coeff] = useState(1.0);
-  const [a2Coeff, setA2Coeff] = useState(0.32);
+  const [a2Coeff, setA2Coeff] = useState(0.5);
   const [cubicMode, setCubicMode] = useState(false);
   const [a3Coeff, setA3Coeff] = useState(0.08);
   const [diodeThresholdV, setDiodeThresholdV] = useState(0.0);
@@ -73,15 +70,18 @@ export function ConventionalAmPage() {
   const activeA3 = modulatorMethod === 'square-law' && cubicMode ? a3Coeff : 0;
 
   const handleReset = () => {
-    setModulatorMethod('square-law');
+    setModulatorMethod('direct');
     setSourceKind('sinusoid');
+    setPulseDutyCycle(0.35);
+    setPulsePolarity('bipolar');
     setMessageFreqHz(140);
     setMessageAmpV(1.0);
     setCarrierAmpV(1.8);
     setCarrierHz(3500);
-    setModulationIndex(0.64);
+    setModulationIndex(1.0);
+    setCoherentPhaseErrorDeg(0);
     setA1Coeff(1.0);
-    setA2Coeff(0.32);
+    setA2Coeff(0.5);
     setCubicMode(false);
     setA3Coeff(0.08);
     setDiodeThresholdV(0.0);
@@ -103,34 +103,35 @@ export function ConventionalAmPage() {
     setNoiseRmsV(linkChannelSync.noiseRmsV);
   }, [linkChannelSync]);
 
-  const applyMuDemoPreset = (targetMu: number) => {
+  const handleModulationIndexChange = (rawMu: number) => {
+    const targetMu = Math.max(0, Math.min(2, Number(rawMu.toFixed(2))));
+    setModulationIndex(targetMu);
     if (modulatorMethod === 'direct') {
-      setModulationIndex(targetMu);
       return;
     }
     if (modulatorMethod === 'square-law') {
       setCubicMode(false);
       setA1Coeff(1.0);
       setMessageAmpV(1.0);
-      // ka = 2*a2/a1, Am = 1.0 => a2 = targetMu / 2 fits cleanly in [0.05, 0.65]
+      // ka = 2*a2/a1, Am = 1.0 => a2 = targetMu / 2 in [0, 1.0]
       setA2Coeff(Number((targetMu / 2).toFixed(3)));
       return;
     }
-    // Switching: for Vgamma = 0, mu = (4 / (pi * Ac)) * Am => adjust Am cleanly
+    // Switching: for Vgamma = 0, mu = (4 / (pi * Ac)) * Am
     setDiodeThresholdV(0.0);
     const neededAm = (targetMu * Math.PI * carrierAmpV) / 4;
-    if (neededAm <= 1.5 && neededAm >= 0.2) {
+    if (targetMu > 0 && neededAm <= 1.5 && neededAm >= 0.2) {
       setMessageAmpV(Number(neededAm.toFixed(2)));
     } else {
-      // Switch to Direct AM if Ac makes Am fall outside [0.2, 1.5]
       setModulatorMethod('direct');
-      setModulationIndex(targetMu);
     }
   };
 
-  const simData = useMemo(() => {
-    return evaluateConventionalAmChain({
-      sourceKind,
+  const labData = useMemo(() => {
+    return evaluateConventionalAmLab({
+      waveform: sourceKind,
+      pulseDutyCycle,
+      pulsePolarity,
       messageFreqHz,
       messageAmpV,
       carrierAmpV,
@@ -139,6 +140,7 @@ export function ConventionalAmPage() {
       attenuationDb,
       noiseRmsV,
       rcTimeMs,
+      coherentPhaseErrorDeg,
       modulatorMethod,
       a1Coeff,
       a2Coeff,
@@ -152,6 +154,8 @@ export function ConventionalAmPage() {
     });
   }, [
     sourceKind,
+    pulseDutyCycle,
+    pulsePolarity,
     messageFreqHz,
     messageAmpV,
     carrierAmpV,
@@ -160,6 +164,7 @@ export function ConventionalAmPage() {
     attenuationDb,
     noiseRmsV,
     rcTimeMs,
+    coherentPhaseErrorDeg,
     modulatorMethod,
     a1Coeff,
     a2Coeff,
@@ -171,12 +176,13 @@ export function ConventionalAmPage() {
     audioBandwidthHz,
   ]);
 
+  const simData = labData.chain;
   const activeMu = simData.effectiveMu;
   const clippingSeverity =
     (activeMu > 1 ? activeMu - 1 : 0) + (simData.rcStatus !== 'optimal' ? 0.35 : 0);
 
   const { playingTarget, togglePlay } = useChainAudio({
-    sourceKind,
+    sourceKind: sourceKind === 'square' ? 'pulse' : sourceKind,
     messageFreqHz,
     messageAmpV,
     attenuationDb,
@@ -186,15 +192,59 @@ export function ConventionalAmPage() {
     customSampleRate: customAudio?.sampleRate,
   });
 
-  const effCurve = useMemo(() => {
-    const muAxis: number[] = [];
-    const etaPct: number[] = [];
-    for (let m = 0; m <= 1.2; m += 0.05) {
-      muAxis.push(Number(m.toFixed(2)));
-      etaPct.push(((m * m) / (2 + m * m)) * 100);
-    }
-    return { muAxis, etaPct };
-  }, []);
+  const modSweep = useMemo(
+    () =>
+      evaluateModulationIndexSweep({
+        waveform: sourceKind,
+        pulseDutyCycle,
+        pulsePolarity,
+        messageFreqHz,
+        messageAmpV,
+        carrierAmpV: simData.effectiveCarrierAmp,
+        carrierHz,
+        rcTimeMs,
+        loadResistanceOhm,
+        coherentPhaseErrorDeg,
+      }),
+    [
+      sourceKind,
+      pulseDutyCycle,
+      pulsePolarity,
+      messageFreqHz,
+      messageAmpV,
+      simData.effectiveCarrierAmp,
+      carrierHz,
+      rcTimeMs,
+      loadResistanceOhm,
+      coherentPhaseErrorDeg,
+    ],
+  );
+
+  const phaseSweep = useMemo(
+    () =>
+      evaluateCoherentPhaseSweep({
+        waveform: sourceKind,
+        pulseDutyCycle,
+        pulsePolarity,
+        messageFreqHz,
+        messageAmpV,
+        carrierAmpV: simData.effectiveCarrierAmp,
+        carrierHz,
+        modulationIndex: activeMu,
+        rcTimeMs,
+      }),
+    [
+      sourceKind,
+      pulseDutyCycle,
+      pulsePolarity,
+      messageFreqHz,
+      messageAmpV,
+      simData.effectiveCarrierAmp,
+      carrierHz,
+      activeMu,
+      rcTimeMs,
+    ],
+  );
 
   const acEff = simData.effectiveCarrierAmp;
   const sbPeakV = (activeMu * acEff) / 2;
@@ -305,9 +355,13 @@ export function ConventionalAmPage() {
   const visualsAndControls = (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
       <div className="xl:col-span-4 space-y-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:pr-1">
-        <SignalSourceCard
-          sourceKind={sourceKind}
-          onSourceKindChange={setSourceKind}
+        <ConventionalAmSourceCard
+          waveform={sourceKind}
+          onWaveformChange={setSourceKind}
+          pulseDutyCycle={pulseDutyCycle}
+          onPulseDutyCycleChange={setPulseDutyCycle}
+          pulsePolarity={pulsePolarity}
+          onPulsePolarityChange={setPulsePolarity}
           messageFreqHz={messageFreqHz}
           onMessageFreqChange={setMessageFreqHz}
           messageAmpV={messageAmpV}
@@ -322,6 +376,7 @@ export function ConventionalAmPage() {
           audioBandwidthHz={audioBandwidthHz}
           onAudioBandwidthChange={setAudioBandwidthHz}
           effectiveBandwidthHz={simData.messageBwHz}
+          moments={labData.momentsFormula}
         />
 
         <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3.5">
@@ -414,11 +469,19 @@ export function ConventionalAmPage() {
                 </div>
                 <input
                   type="range"
-                  min={0.05}
-                  max={0.65}
-                  step={0.02}
+                  min={0.0}
+                  max={1.05}
+                  step={0.01}
                   value={a2Coeff}
-                  onChange={(e) => setA2Coeff(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextA2 = Number(e.target.value);
+                    setA2Coeff(nextA2);
+                    if (!cubicMode && a1Coeff > 0) {
+                      setModulationIndex(
+                        Math.max(0, Math.min(2, Number((((2 * nextA2) / a1Coeff) * messageAmpV).toFixed(2)))),
+                      );
+                    }
+                  }}
                   className="w-full accent-[var(--accent-primary)]"
                 />
               </label>
@@ -517,23 +580,39 @@ export function ConventionalAmPage() {
           )}
 
           {modulatorMethod === 'direct' && (
-            <label className="block space-y-1">
-              <div className="flex justify-between text-xs">
+            <div className="space-y-1.5 rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-[var(--text-secondary)]">Modulation index μ</span>
-                <span className="font-mono tabular-nums font-medium">
-                  {modulationIndex.toFixed(2)} {modulationIndex > 1 ? '(Over-mod)' : modulationIndex === 1 ? '(Critical)' : ''}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.01}
+                    value={Number(modulationIndex.toFixed(2))}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) handleModulationIndexChange(v);
+                    }}
+                    className="w-16 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-mono tabular-nums text-[11px]"
+                  />
+                </div>
               </div>
               <input
                 type="range"
-                min={0.1}
-                max={1.5}
-                step={0.05}
+                min={0}
+                max={2}
+                step={0.01}
                 value={modulationIndex}
-                onChange={(e) => setModulationIndex(Number(e.target.value))}
+                onChange={(e) => handleModulationIndexChange(Number(e.target.value))}
                 className="w-full accent-[var(--accent-primary)]"
               />
-            </label>
+              <div className="flex justify-between text-[10px] font-mono text-[var(--text-muted)]">
+                <span>0.00</span>
+                <span className="text-[var(--text-primary)] font-semibold">{labData.regime.label}</span>
+                <span>2.00</span>
+              </div>
+            </div>
           )}
 
           <label className="block space-y-1">
@@ -690,104 +769,16 @@ export function ConventionalAmPage() {
       </div>
 
       <div className="xl:col-span-8 space-y-5">
-        {/* Part 1: Conventional AM Theory & Interactive Modulation Index Explorer */}
-        <section className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Conventional AM Fundamentals &amp; Modulation Index Regimes
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                Conventional AM adds a full carrier to the message envelope so passive diode detection needs no local oscillator.
-                For a cosine tone <span className="font-mono">m(t) = Am cos(2πfmt)</span>, modulation index <span className="font-mono">μ = ka Am</span> splits RF power into a carrier at <span className="font-mono">fc</span> and two symmetric sidebands at <span className="font-mono">fc ± fm</span> across <span className="font-mono">BT = 2W</span>.
-              </p>
-            </div>
-            <div className="text-xs font-mono px-2.5 py-1 rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] shrink-0">
-              Active μ = {activeMu.toFixed(2)} ·{' '}
-              <span className={activeMu > 1 ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
-                {activeMu > 1 ? 'Over-modulated' : Math.abs(activeMu - 1) <= 0.03 ? 'Critical (μ = 1)' : 'Under-modulated'}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
-            <div className="rounded bg-[var(--bg-surface-muted)] px-3 py-2 overflow-x-auto">
-              <MathFormula tex="s(t)=A_c\![1+k_a m(t)]\cos(2\pi f_c t),\quad \mu=k_a A_m" />
-            </div>
-            <div className="rounded bg-[var(--bg-surface-muted)] px-3 py-2 overflow-x-auto">
-              <MathFormula tex="s(t)=A_c\cos(2\pi f_c t)+\frac{\mu A_c}{2}\cos\big(2\pi(f_c+f_m)t\big)+\frac{\mu A_c}{2}\cos\big(2\pi(f_c-f_m)t\big)" />
-            </div>
-          </div>
-
-          {/* Interactive Modulation Index Preset Bar */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
-              Interactive Modulation-Index Demonstration (click μ to inspect envelope &amp; detector behavior):
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {MU_DEMO_PRESETS.map((preset) => {
-                const isActive = Math.abs(activeMu - preset.mu) < 0.03;
-                return (
-                  <button
-                    key={preset.mu}
-                    type="button"
-                    onClick={() => applyMuDemoPreset(preset.mu)}
-                    className={`text-left rounded-md border p-2 transition-colors ${
-                      isActive
-                        ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                        : 'bg-[var(--bg-surface-muted)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]'
-                    }`}
-                  >
-                    <div className="text-xs font-mono font-semibold">μ = {preset.mu.toFixed(2)}</div>
-                    <div className={`text-[10px] font-medium ${isActive ? 'text-white/90' : 'text-[var(--text-secondary)]'}`}>
-                      {preset.regime}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface-muted)]/60 rounded px-3 py-2 border border-[var(--border-hairline)]">
-              {activeMu > 1 ? (
-                <span>
-                  <strong className="text-amber-700 dark:text-amber-400">Over-modulation (μ = {activeMu.toFixed(2)} &gt; 1):</strong>{' '}
-                  1 + ka·m(t) turns negative, reversing carrier phase by 180°. Because a diode rectifier passes only |1 + ka·m(t)|, negative excursions fold upward and prevent faithful envelope detection.
-                </span>
-              ) : Math.abs(activeMu - 1) <= 0.03 ? (
-                <span>
-                  <strong className="text-[var(--text-primary)]">Critical Modulation (μ ≈ 1.00):</strong>{' '}
-                  The envelope grazes 0 V without phase reversal, achieving maximum distortionless tone efficiency η = 33.33%.
-                </span>
-              ) : (
-                <span>
-                  <strong className="text-[var(--text-primary)]">Under-modulation (μ = {activeMu.toFixed(2)} &lt; 1):</strong>{' '}
-                  The envelope stays strictly positive (min = {(acEff * (1 - activeMu)).toFixed(2)} V, max = {(acEff * (1 + activeMu)).toFixed(2)} V), allowing distortionless passive diode recovery.
-                </span>
-              )}
-            </div>
-          </div>
-
-          <details className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)]/50 px-3 py-2 text-xs">
-            <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] select-none">
-              Key Symbols, Physical Quantities &amp; Power / Spectral Breakdown (R = {simData.loadResistanceOhm} Ω)
-            </summary>
-            <div className="mt-2 pt-2 border-t border-[var(--border-hairline)] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] text-[var(--text-secondary)] leading-relaxed">
-              <div className="space-y-1">
-                <div><strong className="text-[var(--text-primary)]">Carrier (fc = {carrierHz} Hz):</strong> Amplitude Ac_eff = {acEff.toFixed(2)} V; unmodulated RF reference carrying no information.</div>
-                <div><strong className="text-[var(--text-primary)]">USB &amp; LSB (fc ± fm):</strong> Mirror sidebands carrying the actual message; peak {sbPeakV.toFixed(3)} V each for a single tone.</div>
-                <div><strong className="text-[var(--text-primary)]">Sensitivity ka &amp; Index μ:</strong> ka ({simData.effectiveKa.toFixed(2)} V⁻¹) sets depth per volt; μ = ka·Am ({activeMu.toFixed(2)}) sets fractional envelope swing.</div>
-                <div><strong className="text-[var(--text-primary)]">Bandwidth BT = 2W:</strong> Occupied RF span = {simData.transmissionBwHz.toFixed(0)} Hz; Rx/Tx BPF uses a {bpfWidthScale.toFixed(1)}× guard passband ({simData.bpfBandwidthHz.toFixed(0)} Hz).</div>
-              </div>
-              <div className="space-y-1 font-mono">
-                <div>Pc = Ac_eff² / (2R) = {simData.carrierPowerW.toFixed(4)} W</div>
-                <div>PUSB = μ²Pc / 4 = {simData.usbPowerW.toFixed(4)} W</div>
-                <div>PLSB = μ²Pc / 4 = {simData.lsbPowerW.toFixed(4)} W</div>
-                <div>PSB = PUSB + PLSB = {simData.sidebandPowerW.toFixed(4)} W</div>
-                <div>Pt = Pc + PSB = {simData.formulaTxPowerW.toFixed(4)} W (meas: {simData.totalTxPowerW.toFixed(4)} W)</div>
-                <div>η = PSB / Pt = {simData.efficiencyPct.toFixed(2)}% (tone formula: {simData.formulaEfficiencyPct.toFixed(2)}%)</div>
-              </div>
-            </div>
-          </details>
-        </section>
+        {/* Part 1: Continuous Modulation Index Explorer (mu in [0, 2]) */}
+        <AmModulationExplorerSection
+          labData={labData}
+          modulationIndex={activeMu}
+          onModulationIndexChange={handleModulationIndexChange}
+          carrierHz={carrierHz}
+          carrierAmpV={carrierAmpV}
+          messageFreqHz={messageFreqHz}
+          messageAmpV={messageAmpV}
+        />
 
         <AmGenerationSection
           modulatorMethod={modulatorMethod}
@@ -826,13 +817,36 @@ export function ConventionalAmPage() {
           noiseRmsV={noiseRmsV}
         />
 
+        <AmDetectorComparisonSection
+          labData={labData}
+          phaseSweep={phaseSweep}
+          coherentPhaseErrorDeg={coherentPhaseErrorDeg}
+          onCoherentPhaseErrorChange={setCoherentPhaseErrorDeg}
+          carrierHz={carrierHz}
+          messageFreqHz={messageFreqHz}
+          rcTimeMs={rcTimeMs}
+          noiseRmsV={noiseRmsV}
+        />
+
+        <AmPowerEfficiencySection
+          labData={labData}
+          modSweep={modSweep}
+          waveform={sourceKind}
+          pulseDutyCycle={pulseDutyCycle}
+          pulsePolarity={pulsePolarity}
+          loadResistanceOhm={loadResistanceOhm}
+          onLoadResistanceChange={setLoadResistanceOhm}
+        />
+
         <AmCarrierErrorsSection
           sourceKind={sourceKind}
+          pulseDutyCycle={pulseDutyCycle}
+          pulsePolarity={pulsePolarity}
           messageFreqHz={messageFreqHz}
           messageAmpV={messageAmpV}
           carrierAmpV={carrierAmpV}
           carrierHz={carrierHz}
-          modulationIndex={modulationIndex}
+          modulationIndex={activeMu}
           rcTimeMs={rcTimeMs}
           customAudioSamples={customAudio?.samples ?? null}
           customAudioSampleRateHz={customAudio?.sampleRate}
@@ -891,18 +905,20 @@ export function ConventionalAmPage() {
             height={215}
           />
           <TheoryCurvePlot
-            title="Efficiency η (Max 33.3%)"
+            title="Efficiency η (μ ∈ [0, 2])"
             xLabel="Modulation index μ"
             yLabel="Efficiency η (%)"
             xUnit=""
             yUnit="%"
             series={[
-              { label: 'Tone efficiency η(μ)', role: 'theory', x: effCurve.muAxis, y: effCurve.etaPct, dashed: true },
+              { label: 'Sinusoid η(μ)', role: 'theory', x: modSweep.muAxis, y: modSweep.etaSinusoidPct },
+              { label: 'Square η(μ)', role: 'carrier', x: modSweep.muAxis, y: modSweep.etaSquarePct, dashed: true },
+              { label: 'Triangle η(μ)', role: 'message', x: modSweep.muAxis, y: modSweep.etaTrianglePct, dashed: true },
             ]}
-            xRange={[0, 1.2]}
-            yRange={[0, 58]}
+            xRange={[0, 2]}
+            yRange={[0, 88]}
             kneeAnnotation={{
-              x: Math.min(1.2, activeMu),
+              x: Math.min(2, activeMu),
               y: simData.efficiencyPct,
               label: `η = ${simData.efficiencyPct.toFixed(1)}%`,
             }}
@@ -952,11 +968,11 @@ export function ConventionalAmPage() {
     <PageTemplate
       groupLabel="Amplitude modulation"
       title="Conventional AM"
-      note="Explore Conventional AM theory, under/critical/over-modulation (μ = 0.25, 0.64, 1.0, 1.2), Generation I Square-Law (ideal & nonideal cubic), Generation II Diode Switching, and the 3-stage Envelope Detector."
+      note="Explore Conventional AM across continuous modulation index μ ∈ [0, 2], Sinusoid/Square/Triangle/Pulse waveforms, Generation I Square-Law, Generation II Diode Switching, Envelope vs. Coherent detection (phase error φ), and FFT-verified power & efficiency."
       formulas={[
-        { label: 'AM & Power', tex: 's(t)=A_c[1+k_a m(t)]\\cos\\omega_c t,\\; P_c=\\frac{A_c^2}{2R},\\; \\eta=\\frac{\\mu^2}{2+\\mu^2}' },
+        { label: 'AM & Power', tex: 's(t)=A_c[1+\\mu m(t)]\\cos\\omega_c t,\\; P_c=\\frac{A_c^2}{2R},\\; \\eta=\\frac{P_{\\text{sb}}}{P_t}' },
+        { label: 'Coherent φ', tex: 'v_{\\text{LPF}}(t)=\\frac{A_c}{2}[1+\\mu m(t)]\\cos\\varphi' },
         { label: 'Square-Law', tex: 'v_o=a_1 v_i+a_2 v_i^2,\\; k_a=\\frac{2a_2}{a_1},\\; f_c>3W' },
-        { label: 'Switching', tex: 'p(t)=D+\\sum_{n=1}^{\\infty}\\frac{2}{n\\pi}\\sin(n\\pi D)\\cos(2\\pi n f_c t)' },
         { label: 'RC Design', tex: '\\frac{1}{f_c}\\ll RC\\le\\frac{\\sqrt{1-\\mu^2}}{\\mu\\,2\\pi f_m}' },
       ]}
       visualsAndControls={visualsAndControls}
