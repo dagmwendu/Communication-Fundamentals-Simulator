@@ -5,7 +5,6 @@ import {
   evaluateConventionalAmLab,
   evaluateModulationIndexSweep,
   type ConventionalAmWaveform,
-  type PulsePolarity,
 } from '../../engine/conventionalAmLab';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { PageTemplate, type ReadoutItem } from '../PageTemplate';
@@ -42,8 +41,6 @@ export function ConventionalAmPage() {
   const [modulatorMethod, setModulatorMethod] =
     useState<ConventionalAmModulatorMethod>('direct');
   const [sourceKind, setSourceKind] = useState<ConventionalAmWaveform>('sinusoid');
-  const [pulseDutyCycle, setPulseDutyCycle] = useState(0.35);
-  const [pulsePolarity, setPulsePolarity] = useState<PulsePolarity>('bipolar');
   const [messageFreqHz, setMessageFreqHz] = useState(140);
   const [messageAmpV, setMessageAmpV] = useState(1.0);
   const [carrierAmpV, setCarrierAmpV] = useState(1.8);
@@ -72,8 +69,6 @@ export function ConventionalAmPage() {
   const handleReset = () => {
     setModulatorMethod('direct');
     setSourceKind('sinusoid');
-    setPulseDutyCycle(0.35);
-    setPulsePolarity('bipolar');
     setMessageFreqHz(140);
     setMessageAmpV(1.0);
     setCarrierAmpV(1.8);
@@ -130,8 +125,6 @@ export function ConventionalAmPage() {
   const labData = useMemo(() => {
     return evaluateConventionalAmLab({
       waveform: sourceKind,
-      pulseDutyCycle,
-      pulsePolarity,
       messageFreqHz,
       messageAmpV,
       carrierAmpV,
@@ -154,8 +147,6 @@ export function ConventionalAmPage() {
     });
   }, [
     sourceKind,
-    pulseDutyCycle,
-    pulsePolarity,
     messageFreqHz,
     messageAmpV,
     carrierAmpV,
@@ -196,8 +187,6 @@ export function ConventionalAmPage() {
     () =>
       evaluateModulationIndexSweep({
         waveform: sourceKind,
-        pulseDutyCycle,
-        pulsePolarity,
         messageFreqHz,
         messageAmpV,
         carrierAmpV: simData.effectiveCarrierAmp,
@@ -208,8 +197,6 @@ export function ConventionalAmPage() {
       }),
     [
       sourceKind,
-      pulseDutyCycle,
-      pulsePolarity,
       messageFreqHz,
       messageAmpV,
       simData.effectiveCarrierAmp,
@@ -224,8 +211,6 @@ export function ConventionalAmPage() {
     () =>
       evaluateCoherentPhaseSweep({
         waveform: sourceKind,
-        pulseDutyCycle,
-        pulsePolarity,
         messageFreqHz,
         messageAmpV,
         carrierAmpV: simData.effectiveCarrierAmp,
@@ -235,8 +220,6 @@ export function ConventionalAmPage() {
       }),
     [
       sourceKind,
-      pulseDutyCycle,
-      pulsePolarity,
       messageFreqHz,
       messageAmpV,
       simData.effectiveCarrierAmp,
@@ -358,10 +341,6 @@ export function ConventionalAmPage() {
         <ConventionalAmSourceCard
           waveform={sourceKind}
           onWaveformChange={setSourceKind}
-          pulseDutyCycle={pulseDutyCycle}
-          onPulseDutyCycleChange={setPulseDutyCycle}
-          pulsePolarity={pulsePolarity}
-          onPulsePolarityChange={setPulsePolarity}
           messageFreqHz={messageFreqHz}
           onMessageFreqChange={setMessageFreqHz}
           messageAmpV={messageAmpV}
@@ -832,16 +811,12 @@ export function ConventionalAmPage() {
           labData={labData}
           modSweep={modSweep}
           waveform={sourceKind}
-          pulseDutyCycle={pulseDutyCycle}
-          pulsePolarity={pulsePolarity}
           loadResistanceOhm={loadResistanceOhm}
           onLoadResistanceChange={setLoadResistanceOhm}
         />
 
         <AmCarrierErrorsSection
           sourceKind={sourceKind}
-          pulseDutyCycle={pulseDutyCycle}
-          pulsePolarity={pulsePolarity}
           messageFreqHz={messageFreqHz}
           messageAmpV={messageAmpV}
           carrierAmpV={carrierAmpV}
@@ -968,7 +943,7 @@ export function ConventionalAmPage() {
     <PageTemplate
       groupLabel="Amplitude modulation"
       title="Conventional AM"
-      note="Explore Conventional AM across continuous modulation index μ ∈ [0, 2], Sinusoid/Square/Triangle/Pulse waveforms, Generation I Square-Law, Generation II Diode Switching, Envelope vs. Coherent detection (phase error φ), and FFT-verified power & efficiency."
+      note="Explore Conventional AM across continuous modulation index μ ∈ [0, 2], Sinusoid/Square/Triangle waveforms, Generation I Square-Law, Generation II Diode Switching, Envelope vs. Coherent detection (phase error φ), and FFT-verified power & efficiency."
       formulas={[
         { label: 'AM & Power', tex: 's(t)=A_c[1+\\mu m(t)]\\cos\\omega_c t,\\; P_c=\\frac{A_c^2}{2R},\\; \\eta=\\frac{P_{\\text{sb}}}{P_t}' },
         { label: 'Coherent φ', tex: 'v_{\\text{LPF}}(t)=\\frac{A_c}{2}[1+\\mu m(t)]\\cos\\varphi' },

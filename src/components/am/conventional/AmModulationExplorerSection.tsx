@@ -201,9 +201,7 @@ export function AmModulationExplorerSection({
           <strong className="text-[var(--text-primary)]">
             {regime.label} ({regime.rangeLabel}):
           </strong>{' '}
-          {labData.waveform === 'pulse' && labData.pulsePolarity === 'unipolar' && activeMu > 1
-            ? 'For a unipolar [0, 1] pulse, m(t) ≥ 0 keeps E(t) = Ac[1 + μ·m(t)] ≥ Ac > 0 without phase reversal even though μ > 1; switch to Bipolar (±1) or Sinusoid/Square/Triangle to observe overmodulation inversion.'
-            : regime.description}
+          {regime.description}
         </div>
       </div>
 

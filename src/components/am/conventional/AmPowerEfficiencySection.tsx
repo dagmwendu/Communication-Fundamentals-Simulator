@@ -4,15 +4,12 @@ import type {
   ConventionalAmLabResult,
   ConventionalAmWaveform,
   ModulationSweepData,
-  PulsePolarity,
 } from '../../../engine/conventionalAmLab';
 
 export interface AmPowerEfficiencySectionProps {
   labData: ConventionalAmLabResult;
   modSweep: ModulationSweepData;
   waveform: ConventionalAmWaveform;
-  pulseDutyCycle: number;
-  pulsePolarity: PulsePolarity;
   loadResistanceOhm: number;
   onLoadResistanceChange: (r: number) => void;
 }
@@ -21,8 +18,6 @@ export function AmPowerEfficiencySection({
   labData,
   modSweep,
   waveform,
-  pulseDutyCycle,
-  pulsePolarity,
   loadResistanceOhm,
   onLoadResistanceChange,
 }: AmPowerEfficiencySectionProps) {
@@ -46,16 +41,6 @@ export function AmPowerEfficiencySection({
     { label: 'Sinusoid (μ²/(2+μ²))', role: 'modulated' as const, x: modSweep.muAxis, y: modSweep.etaSinusoidPct },
     { label: 'Sym. Square (μ²/(1+μ²))', role: 'carrier' as const, x: modSweep.muAxis, y: modSweep.etaSquarePct, dashed: true },
     { label: 'Triangle (μ²/(3+μ²))', role: 'message' as const, x: modSweep.muAxis, y: modSweep.etaTrianglePct, dashed: true },
-    ...(waveform === 'pulse'
-      ? [
-          {
-            label: `Active Pulse (${pulsePolarity === 'bipolar' ? 'Bipolar' : 'Unipolar'} D=${(pulseDutyCycle * 100).toFixed(0)}%)`,
-            role: 'recovered' as const,
-            x: modSweep.muAxis,
-            y: modSweep.etaActiveWaveformPct,
-          },
-        ]
-      : []),
   ];
 
   const powerTotalScaled = modSweep.powerTotalW.map((v) => v * barScale);
@@ -153,7 +138,7 @@ export function AmPowerEfficiencySection({
         </div>
         <div className="rounded bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] px-3 py-2 overflow-x-auto space-y-1">
           <div className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
-            Active Normalized Moments ({waveform}{waveform === 'pulse' ? `, ${pulsePolarity}, D=${(pulseDutyCycle * 100).toFixed(0)}%` : ''})
+            Active Normalized Moments ({waveform})
           </div>
           <div className="grid grid-cols-4 gap-2 pt-1 font-mono text-[11px] tabular-nums text-[var(--text-primary)]">
             <div>m̄ = {mF.mean.toFixed(3)}</div>

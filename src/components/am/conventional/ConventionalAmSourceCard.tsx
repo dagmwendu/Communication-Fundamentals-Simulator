@@ -2,17 +2,12 @@ import { useRef, useState } from 'react';
 import { Upload, Volume2, VolumeX } from 'lucide-react';
 import type {
   ConventionalAmWaveform,
-  PulsePolarity,
   WaveformMoments,
 } from '../../../engine/conventionalAmLab';
 
 export interface ConventionalAmSourceCardProps {
   waveform: ConventionalAmWaveform;
   onWaveformChange: (waveform: ConventionalAmWaveform) => void;
-  pulseDutyCycle: number;
-  onPulseDutyCycleChange: (duty: number) => void;
-  pulsePolarity: PulsePolarity;
-  onPulsePolarityChange: (polarity: PulsePolarity) => void;
   messageFreqHz: number;
   onMessageFreqChange: (hz: number) => void;
   messageAmpV: number;
@@ -34,17 +29,12 @@ const WAVEFORM_OPTIONS: Array<{ id: ConventionalAmWaveform; label: string }> = [
   { id: 'sinusoid', label: 'Sinusoid' },
   { id: 'square', label: 'Square (±1)' },
   { id: 'triangle', label: 'Triangle (±1)' },
-  { id: 'pulse', label: 'Pulse' },
   { id: 'audio-chord', label: 'Audio tone' },
 ];
 
 export function ConventionalAmSourceCard({
   waveform,
   onWaveformChange,
-  pulseDutyCycle,
-  onPulseDutyCycleChange,
-  pulsePolarity,
-  onPulsePolarityChange,
   messageFreqHz,
   onMessageFreqChange,
   messageAmpV,
@@ -136,57 +126,6 @@ export function ConventionalAmSourceCard({
           </button>
         ))}
       </div>
-
-      {waveform === 'pulse' && (
-        <div className="rounded-md bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-2.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-[var(--text-primary)]">
-              Pulse Polarity
-            </span>
-            <div className="flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
-              {(
-                [
-                  { id: 'bipolar', label: 'Bipolar (±1)' },
-                  { id: 'unipolar', label: 'Unipolar [0,1]' },
-                ] as const
-              ).map((pol) => (
-                <button
-                  key={pol.id}
-                  type="button"
-                  data-testid={`am-pulse-polarity-${pol.id}`}
-                  onClick={() => onPulsePolarityChange(pol.id)}
-                  className={`px-1.5 py-0.5 text-[10px] font-medium rounded cursor-pointer ${
-                    pulsePolarity === pol.id
-                      ? 'bg-[var(--accent-primary)] text-white'
-                      : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {pol.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-              <span>Duty cycle D (pulse width)</span>
-              <span className="font-mono tabular-nums font-medium">
-                {(pulseDutyCycle * 100).toFixed(0)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              data-testid="am-pulse-duty-slider"
-              min={0.05}
-              max={0.95}
-              step={0.05}
-              value={pulseDutyCycle}
-              onChange={(e) => onPulseDutyCycleChange(Number(e.target.value))}
-              className="w-full accent-[var(--accent-primary)]"
-            />
-          </label>
-        </div>
-      )}
 
       {/* Normalized waveform moments (exact mean, RMS, E[m^2], variance) */}
       <div className="rounded bg-[var(--bg-surface-muted)]/70 border border-[var(--border-hairline)] px-2.5 py-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10.5px] font-mono tabular-nums text-[var(--text-secondary)]">
